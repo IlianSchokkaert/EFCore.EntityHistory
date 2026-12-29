@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -6,6 +7,11 @@ namespace EFCore.EntityHistory;
 
 internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChangesInterceptor
 {
+    // The logs that the last save of each context made. A scoped context factory gives several contexts this interceptor.
+    private readonly ConditionalWeakTable<DbContext, List<Log>> _made = [];
+
+    private EventHandler<SaveChangesFailedEventArgs>? _dropWhenFailed;
+
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
         // Without async, everything below completes synchronously, so this never blocks.
@@ -20,6 +26,33 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
         return result;
     }
 
+    public override void SaveChangesCanceled(DbContextEventData eventData) => DropLogs(eventData.Context!);
+
+    public override Task SaveChangesCanceledAsync(DbContextEventData eventData, CancellationToken cancellationToken = default)
+    {
+        DropLogs(eventData.Context!);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Takes the logs of a save that didn't keep them out of the context, so that they aren't left as changes.</summary>
+    private void DropLogs(DbContext context)
+    {
+        if (!_made.TryGetValue(context, out var logs))
+        {
+            return;
+        }
+
+        _made.Remove(context);
+        foreach (var log in logs)
+        {
+            var entry = context.Entry(log);
+            if (entry.State == EntityState.Added)
+            {
+                entry.State = EntityState.Detached;
+            }
+        }
+    }
+
     private async Task LogSaveAsync(DbContext context, bool async, CancellationToken cancellationToken)
     {
         var tracker = context.ChangeTracker;
@@ -31,6 +64,7 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
         }
 
         var entries = tracker.Entries().ToList();
+        _made.Remove(context);
 
         foreach (var entry in entries)
         {
@@ -44,9 +78,9 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
                 case EntityState.Modified or EntityState.Deleted:
                     throw new InvalidOperationException("A log can't be changed or removed by a save.");
 
-                // Left by a save that failed. Dropped here and not when it fails, because Entity Framework doesn't tell
-                // an interceptor about every failure (not about a DbUpdateConcurrencyException, for one). A new log that
-                // the application added itself, made with TestLog, is left alone and saved.
+                // Left by a save that didn't keep its logs and didn't fail in a way that DropLogs hears of: one that a
+                // later interceptor stopped before it started, or one that was told not to accept its changes. A new log
+                // that the application added itself, made with TestLog, is left alone and saved.
                 case EntityState.Added when log.MadeBySave:
                     entry.State = EntityState.Detached;
                     break;
@@ -91,6 +125,18 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
             });
         }
 
+        if (logs.Count == 0)
+        {
+            return;
+        }
+
+        // The event and not SaveChangesFailed of the interceptor: Entity Framework doesn't call that one for a
+        // DbUpdateConcurrencyException. First taken off, so that a context has it once.
+        _dropWhenFailed ??= (sender, _) => DropLogs((DbContext)sender!);
+        context.SaveChangesFailed -= _dropWhenFailed;
+        context.SaveChangesFailed += _dropWhenFailed;
+
+        _made.AddOrUpdate(context, logs);
         context.AddRange(logs);
     }
 
