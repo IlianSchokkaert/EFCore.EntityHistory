@@ -1,0 +1,158 @@
+using System.Reflection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace EFCore.EntityHistory;
+
+/// <summary>Finds the entity whose history a log is part of. Made for one save.</summary>
+internal sealed class RootEntityFinder(DbContext context, List<EntityEntry> entries, EntityReference? subject)
+{
+    private static readonly MethodInfo LoadMethod =
+        typeof(RootEntityFinder).GetMethod(nameof(LoadAsync), BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    private readonly Dictionary<(IEntityType, object), Node> _loaded = [];
+    private Dictionary<(IEntityType, object), EntityEntry>? _tracked;
+
+    /// <summary>An entity on the way up, with the value of its parent field.</summary>
+    private sealed record Node(EntityReference Reference, IEntityType Type, object? ParentId);
+
+    public static EntityReference ReferenceTo(EntityEntry entry)
+    {
+        if (entry.Entity is not IEntity entity)
+        {
+            var key = entry.Metadata.FindPrimaryKey()!.Properties[0];
+            return ReferenceTo(entry.Metadata, key, entry.Property(key).CurrentValue!);
+        }
+
+        if (entry.Metadata.FindProperty(nameof(IEntity.Id)) is { } id && entry.Property(id).IsTemporary)
+        {
+            throw MadeByDatabase(id);
+        }
+
+        return new EntityReference(EntityReference.NameOf(entry.Metadata.ClrType), EntityReference.ToText(entity.Id));
+    }
+
+    public async Task<EntityReference> FindAsync(EntityEntry entry, bool async, CancellationToken cancellationToken)
+    {
+        var node = ToNode(entry);
+        if (ParentField(node.Type) is null)
+        {
+            return subject ?? node.Reference;
+        }
+
+        // Parents can form a circle, so a parent that was taken before ends the search.
+        var taken = new HashSet<EntityReference> { node.Reference };
+        while (node.ParentId is { } parentId)
+        {
+            var parent = await ParentAsync(ParentField(node.Type)!, parentId, async, cancellationToken);
+            if (!taken.Add(parent.Reference))
+            {
+                break;
+            }
+
+            node = parent;
+        }
+
+        return node.Reference;
+    }
+
+    private async Task<Node> ParentAsync(IProperty field, object id, bool async, CancellationToken cancellationToken)
+    {
+        var type = ParentType(field);
+        var key = (type.GetRootType(), id);
+
+        _tracked ??= Tracked();
+        if (_tracked.TryGetValue(key, out var entry))
+        {
+            return ToNode(entry);
+        }
+
+        if (_loaded.TryGetValue(key, out var node))
+        {
+            return node;
+        }
+
+        // The database is only needed when the parent can have a parent itself, or can be of a derived class.
+        var parent = type.GetDerivedTypesInclusive().Skip(1).Any() || ParentField(type) is not null
+            ? await (Task<object?>)LoadMethod.MakeGenericMethod(type.ClrType)
+                .Invoke(this, [type.FindPrimaryKey()!.Properties[0], id, async, cancellationToken])!
+            : null;
+
+        var actualType = parent is null ? type : context.Model.FindRuntimeEntityType(parent.GetType())!;
+        var parentField = ParentField(actualType);
+
+        return _loaded[key] = new Node(
+            ReferenceTo(actualType, type.FindPrimaryKey()!.Properties[0], id),
+            actualType,
+            parent is null || parentField is null ? null : FilledIn(parentField, parentField.PropertyInfo!.GetValue(parent)));
+    }
+
+    // Not DbContext.Find: that skips a parent hidden by a query filter, and leaves the parent tracked.
+    private async Task<object?> LoadAsync<TEntity>(IProperty key, object id, bool async, CancellationToken cancellationToken)
+        where TEntity : class
+    {
+        var query = context.Set<TEntity>().AsNoTracking().IgnoreQueryFilters().IgnoreAutoIncludes()
+            .Where(e => EF.Property<object>(e, key.Name) == id);
+
+        return async ? await query.SingleOrDefaultAsync(cancellationToken) : query.SingleOrDefault();
+    }
+
+    // Once per save, because going through the change tracker for each log would be slow.
+    private Dictionary<(IEntityType, object), EntityEntry> Tracked()
+    {
+        var tracked = new Dictionary<(IEntityType, object), EntityEntry>();
+        foreach (var entry in entries)
+        {
+            if (entry.State != EntityState.Detached
+                && !entry.Metadata.IsOwned()
+                && entry.Metadata.FindPrimaryKey() is { Properties: [var key] })
+            {
+                tracked[(entry.Metadata.GetRootType(), entry.Property(key).CurrentValue!)] = entry;
+            }
+        }
+
+        return tracked;
+    }
+
+    private static Node ToNode(EntityEntry entry)
+    {
+        object? parentId = null;
+        if (ParentField(entry.Metadata) is { } field)
+        {
+            var property = entry.Property(field);
+            if (property.IsTemporary)
+            {
+                throw MadeByDatabase(ParentType(field).FindPrimaryKey()!.Properties[0]);
+            }
+
+            // Removing an entity from its parent can already have emptied the current value.
+            parentId = FilledIn(field, entry.State == EntityState.Deleted ? property.OriginalValue : property.CurrentValue);
+        }
+
+        return new Node(ReferenceTo(entry), entry.Metadata, parentId);
+    }
+
+    // Only an empty GUID is no ID. A number 0 can be one.
+    private static object? FilledIn(IProperty field, object? value) =>
+        AsKept(field, value) is Guid id && id == Guid.Empty ? null : value;
+
+    private static IProperty? ParentField(IEntityType type) =>
+        type.GetProperties().FirstOrDefault(p => ChangeWriter.Has<ParentAttribute>(p));
+
+    private static IEntityType ParentType(IProperty field) =>
+        field.GetContainingForeignKeys()
+            .FirstOrDefault(k => k.Properties.Count == 1 && k.PrincipalKey.IsPrimaryKey())?.PrincipalEntityType
+        ?? throw new InvalidOperationException(
+            $"[Parent] on {field.DeclaringType.ShortName()}.{field.Name} needs a foreign key to the primary key of the parent.");
+
+    private static EntityReference ReferenceTo(IEntityType type, IProperty key, object id) =>
+        new(EntityReference.NameOf(type.ClrType), EntityReference.ToText(AsKept(key, id)!));
+
+    private static object? AsKept(IProperty field, object? value) =>
+        field.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(value) : value;
+
+    private static InvalidOperationException MadeByDatabase(IProperty key) =>
+        new($"{key.DeclaringType.ShortName()}.{key.Name} is made by the database during the save, so the save can't be logged. "
+            + "Set it in code, or save this entity first.");
+}

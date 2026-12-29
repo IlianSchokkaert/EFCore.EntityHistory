@@ -1,0 +1,334 @@
+# EFCore.EntityHistory
+
+Records every change to the entities your application wants logged: who changed what, when, and from what to what.
+
+- **Automatic.** A normal `SaveChanges` or `SaveChangesAsync` writes the history. There is nothing to call for each change.
+- **Reliable.** Logs are written in the same save as the changes, so both are kept, or neither. A save that changes or removes a log is refused.
+- **Grouped.** A change to an order line is part of the history of its order.
+- **Small.** One table in your own database, and no dependencies other than Entity Framework Core.
+
+**Requirements:** .NET 10, Entity Framework Core 10 and SQL Server.
+
+- [Quick start](#quick-start)
+- [Add it to your application](#add-it-to-your-application)
+- [Choose what is logged](#choose-what-is-logged)
+- [Say who makes the changes](#say-who-makes-the-changes)
+- [Read the logs](#read-the-logs)
+- [Delete logs](#delete-logs)
+- [What isn't logged](#what-isnt-logged)
+- [Good to know](#good-to-know)
+
+## Quick start
+
+A complete application to try it out. It uses SQL Server LocalDB; change the connection string for another SQL Server.
+
+1. Make a project and add the packages:
+
+   ```
+   dotnet new web -n Shop
+   cd Shop
+   dotnet add package EFCore.EntityHistory
+   dotnet add package Microsoft.EntityFrameworkCore.SqlServer --version 10.*
+   dotnet add package Microsoft.EntityFrameworkCore.Design --version 10.*
+   ```
+
+2. Replace the contents of `Program.cs`:
+
+   ```csharp
+   using EFCore.EntityHistory;
+   using Microsoft.EntityFrameworkCore;
+
+   var builder = WebApplication.CreateBuilder(args);
+
+   builder.Services.AddDbContext<ShopContext>(options => options.UseSqlServer(
+       @"Server=(localdb)\MSSQLLocalDB;Database=Shop;Integrated Security=true"));
+   builder.Services.AddEntityHistory<ShopContext>();
+
+   var app = builder.Build();
+
+   app.MapGet("/", async (ShopContext context, UnitOfWork unitOfWork) =>
+   {
+       unitOfWork.Actor = "Ann";
+
+       var order = new Order { Comment = "Call first", Lines = [new OrderLine { Quantity = 2 }] };
+       context.Add(order);
+       await context.SaveChangesAsync();
+
+       order.Comment = "Ring the bell";
+       await context.SaveChangesAsync();
+
+       var page = await context.GetLogsAsync(DateTime.UtcNow, page: 1, pageSize: 50, EntityReference.To<Order>(order.Id));
+       return string.Join("\n", page.Logs.Select(log => $"{log.Actor} {log.ChangeType} {log.EntityType} {log.Change}"));
+   });
+
+   app.Run();
+   ```
+
+3. Add a file `Shop.cs`:
+
+   ```csharp
+   using EFCore.EntityHistory;
+   using Microsoft.EntityFrameworkCore;
+
+   public class Order : IEntity
+   {
+       public Guid Id { get; set; }
+       public string? Comment { get; set; }
+       public List<OrderLine> Lines { get; set; } = [];
+   }
+
+   public class OrderLine : IEntity
+   {
+       public Guid Id { get; set; }
+       public int Quantity { get; set; }
+
+       [Parent]
+       public Guid OrderId { get; set; }
+   }
+
+   public class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)
+   {
+       public DbSet<Order> Orders => Set<Order>();
+
+       protected override void OnModelCreating(ModelBuilder modelBuilder)
+       {
+           modelBuilder.AddEntityHistory();
+       }
+   }
+   ```
+
+4. Make the database and start the application:
+
+   ```
+   dotnet tool install --global dotnet-ef
+   dotnet ef migrations add First
+   dotnet ef database update
+   dotnet run
+   ```
+
+   Skip the first line if you already have `dotnet-ef`.
+
+5. Open the address that `dotnet run` shows. You see the history of the order, from new to old:
+
+   ```
+   Ann Update Order {"Comment":["Call first","Ring the bell"]}
+   Ann Create OrderLine {"Id":"87274de6-…","OrderId":"101ab630-…","Quantity":2}
+   Ann Create Order {"Id":"101ab630-…","Comment":"Call first"}
+   ```
+
+   The two `Create` logs can be in the other order.
+
+## Add it to your application
+
+```
+dotnet add package EFCore.EntityHistory
+```
+
+1. In `Program.cs`, register it after your context, so that your own interceptors run first:
+
+   ```csharp
+   builder.Services.AddDbContext<ShopContext>(/* as you have it now */);
+   builder.Services.AddEntityHistory<ShopContext>();
+   ```
+
+   Do you use `AddDbContextPool` or `AddDbContextFactory`? Read [Good to know](#good-to-know) first.
+
+2. In your context, add the log table to the model:
+
+   ```csharp
+   protected override void OnModelCreating(ModelBuilder modelBuilder)
+   {
+       // your own configuration
+
+       modelBuilder.AddEntityHistory();
+   }
+   ```
+
+3. Put `IEntity` on the classes you want logged. See [Choose what is logged](#choose-what-is-logged).
+
+4. Make a migration and apply it, as for your own tables. It adds the table `EntityHistoryLogs`. The library never creates or changes a table itself.
+
+   ```
+   dotnet ef migrations add AddEntityHistory
+   dotnet ef database update
+   ```
+
+Every file that uses the library needs `using EFCore.EntityHistory;`.
+
+## Choose what is logged
+
+Every class with `IEntity` is logged. It asks for one property: `Guid Id`. Mark the special fields, and what you don't want logged:
+
+```csharp
+public class Customer : IEntity
+{
+    public Guid Id { get; set; }
+    public string? Name { get; set; }
+
+    [NotLogged]
+    public string? Phone { get; set; }
+
+    [DeletionMark]
+    public bool IsDeleted { get; set; }
+}
+
+[NotLogged]
+public class Session : IEntity
+{
+    public Guid Id { get; set; }
+}
+```
+
+| Attribute | Goes on | What it does |
+|---|---|---|
+| `[NotLogged]` | a class or a property | Leaves it out of the logs. Use it for passwords and personal data. |
+| `[DeletionMark]` | a `bool` | Logs a change from `false` to `true` as a delete, for entities that stay in the database. |
+| `[Parent]` | the foreign key to the parent | Makes changes part of the history of the parent. |
+
+**About `[Parent]`:** Entity Framework has to know the relation, and the key has to point to the primary key of the parent. A list or a reference between the classes is enough, like `Lines` in the quick start. Without one, configure it in `OnModelCreating`:
+
+```csharp
+modelBuilder.Entity<OrderLine>().HasOne<Order>().WithMany().HasForeignKey(line => line.OrderId);
+```
+
+Parents are followed to the top: a note on an order line is part of the history of the order.
+
+**About `Id`:** set it yourself, or leave it to Entity Framework, which fills it in at `context.Add`. An ID that the database makes, like with `NEWID()`, isn't known in time, so such a save is refused. The same goes for a new parent with such an ID, like an `int` that counts up: save the parent first.
+
+## Say who makes the changes
+
+Each scope has one `UnitOfWork`, which says more about the changes made in it. In a web application, every request is a scope. Get it like any other service, for example through a constructor.
+
+### The actor
+
+The actor is `Anonymous` until you set it. To do that for every web request, add a middleware in `Program.cs`, after `app.UseAuthentication()` if you have that line:
+
+```csharp
+app.Use((http, next) =>
+{
+    if (http.User.Identity?.Name is { } name)
+    {
+        http.RequestServices.GetRequiredService<UnitOfWork>().Actor = name;
+    }
+
+    return next(http);
+});
+```
+
+A background job makes its own scope, and gets both services from it:
+
+```csharp
+public class NightlyJob(IServiceScopeFactory scopes) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<UnitOfWork>().Actor = "Nightly job";
+
+        var context = scope.ServiceProvider.GetRequiredService<ShopContext>();
+        // change entities here
+        await context.SaveChangesAsync(stoppingToken);
+    }
+}
+```
+
+### The subject
+
+Sometimes an entity without a parent changes as part of work on another one, like a gift card that pays for an order. Name that other entity, and the change becomes part of its history too:
+
+```csharp
+unitOfWork.Subject = EntityReference.To<Order>(order.Id);
+```
+
+For a new entity, do this after `context.Add(order)`, because it has no ID before that. The subject is only used for entities whose class has no `[Parent]`.
+
+### Pausing
+
+For saves that aren't worth logging, like a large import:
+
+```csharp
+using (unitOfWork.PauseLogging("Large import"))
+{
+    await context.SaveChangesAsync();
+}
+```
+
+## Read the logs
+
+```csharp
+var latest = DateTime.UtcNow;
+
+// All logs
+var page = await context.GetLogsAsync(latest, page: 1, pageSize: 50);
+
+// The history of one order, with its lines
+var history = await context.GetLogsAsync(latest, page: 1, pageSize: 50, EntityReference.To<Order>(orderId));
+```
+
+You get the logs from new to old in `page.Logs`. Keep `latest` the same while someone goes through the pages, so new logs don't shift them. `page.Newest` is the moment of the newest of all logs, or `null` when there are none. When it is later than `latest`, there are newer changes.
+
+**The library doesn't check who sees the logs.** They can hold sensitive values, so protect the page that shows them.
+
+A `Log` has:
+
+| Property | What it is |
+|---|---|
+| `Id` | The ID of the log |
+| `EntityType`, `EntityId` | The entity that changed: its class name with namespace, and its ID as text |
+| `RootEntityType`, `RootEntityId` | The entity whose history the log is part of. The same as above for an entity without a parent. |
+| `ChangeType` | `Create`, `Update` or `Delete` |
+| `Change` | What changed, as JSON |
+| `Timestamp` | When, in UTC |
+| `Actor` | Who made the change |
+| `UnitOfWorkId` | The same for all logs of one scope |
+
+`Change` depends on the change type:
+
+| Change type | Content | Example |
+|---|---|---|
+| `Create`, `Delete` | The filled-in fields | `{"Comment":"Call first","Total":12.5}` |
+| `Update` | The changed fields, each with its old and new value | `{"Comment":["Call first","Ring the bell"]}` |
+
+An update is in the format of [JsonDiffPatch](https://github.com/benjamine/jsondiffpatch), so its tools can show or undo it. Values are written as the database keeps them. A field of a complex property is named like `Address.City`.
+
+For other questions, query the logs yourself:
+
+```csharp
+var byAnn = await context.Set<Log>().AsNoTracking().Where(log => log.Actor == "Ann").ToListAsync();
+```
+
+## Delete logs
+
+A save can't remove logs. To delete them, for a privacy request or because they are old, use a bulk delete:
+
+```csharp
+var limit = DateTime.UtcNow.AddYears(-2);
+await context.Set<Log>().Where(log => log.Timestamp < limit).ExecuteDeleteAsync();
+```
+
+## What isn't logged
+
+- **Bulk updates and plain SQL:** `ExecuteUpdate`, `ExecuteDelete`, `ExecuteSql` and anything else that changes the database without a save.
+- **Entities that weren't loaded:** after `context.Update(entity)` with an entity that didn't come from this context, Entity Framework doesn't know the old values, so no field counts as changed. Load the entity first, then change it.
+- **Children that the database removes itself** together with their parent, because they weren't loaded.
+- **Lists,** like the bytes of a file.
+- **Owned types,** because they are entities without `IEntity`. Use a complex property instead.
+- **Values that the database makes during the save,** like a default, an identity or a computed column.
+- **Contexts you make with `new`** instead of getting them from the services.
+
+## Good to know
+
+- **`AddDbContextPool` doesn't work.** Contexts in a pool share their options, so they can't have the unit of work of their own scope. Getting such a context gives an error, because otherwise all scopes would share one actor. Use `AddDbContext`.
+- **`AddDbContextFactory` has to be scoped:** `AddDbContextFactory<ShopContext>(options => ..., ServiceLifetime.Scoped)`.
+- **`SaveChanges` returns a higher number,** because the logs count too.
+- **Renaming or moving a class** doesn't change its older logs: they keep the old name. Read those with `new EntityReference("Shop.Old.Order", id.ToString())`.
+
+## Questions and problems
+
+Open an issue in the GitHub repository. For a problem, add the code of the entity and the save that shows it.
+
+To run the tests, you need SQL Server LocalDB (`MSSQLLocalDB`). `dotnet test` makes its own database and removes it afterwards.
+
+## License
+
+[MIT](https://licenses.nuget.org/MIT)

@@ -1,0 +1,23 @@
+using System.Globalization;
+
+namespace EFCore.EntityHistory;
+
+/// <summary>Points to one entity.</summary>
+/// <param name="Type">The name of its class, with the namespace.</param>
+/// <param name="Id">Its ID as text.</param>
+public sealed record EntityReference(string Type, string Id)
+{
+    /// <summary>Points to the <typeparamref name="TEntity"/> with this ID. With inheritance, use the concrete class.</summary>
+    /// <exception cref="ArgumentException">The ID is an empty GUID.</exception>
+    public static EntityReference To<TEntity>(object id) where TEntity : class =>
+        id is Guid guid && guid == Guid.Empty
+            ? throw new ArgumentException(
+                $"The ID of this {typeof(TEntity).Name} is an empty GUID. Entity Framework fills in the ID of a new entity when it "
+                + "is added to the context, so make the reference after that.", nameof(id))
+            : new(NameOf(typeof(TEntity)), ToText(id));
+
+    // Not FullName: that has the assembly versions of type arguments in it.
+    internal static string NameOf(Type type) => type.ToString();
+
+    internal static string ToText(object id) => Convert.ToString(id, CultureInfo.InvariantCulture)!;
+}

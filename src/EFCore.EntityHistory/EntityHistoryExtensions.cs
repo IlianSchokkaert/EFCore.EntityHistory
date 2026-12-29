@@ -1,0 +1,96 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace EFCore.EntityHistory;
+
+/// <summary>The calls with which an application uses the library.</summary>
+public static class EntityHistoryExtensions
+{
+    /// <summary>Logs the saves of <typeparamref name="TContext"/>. Call it after <c>AddDbContext</c>.</summary>
+    public static IServiceCollection AddEntityHistory<TContext>(this IServiceCollection services) where TContext : DbContext
+    {
+        services.TryAddSingleton<RootServices>();
+        services.TryAddScoped(_ => new UnitOfWork());
+
+        return services.ConfigureDbContext<TContext>((provider, options) =>
+        {
+            // With singleton options (a pool, or a context factory by default) every scope would silently share one unit
+            // of work, and so one actor.
+            if (ReferenceEquals(provider, provider.GetRequiredService<RootServices>().Provider))
+            {
+                throw new InvalidOperationException(
+                    $"Entity History needs a {typeof(TContext).Name} per scope. Register it with AddDbContext, or with "
+                    + "AddDbContextFactory and ServiceLifetime.Scoped, not with AddDbContextPool, and resolve it in a scope.");
+            }
+
+            options.AddInterceptors(new EntityHistoryInterceptor(provider.GetRequiredService<UnitOfWork>()));
+        });
+    }
+
+    /// <summary>Adds the log table to the model. Call it in <c>OnModelCreating</c>, then make a migration.</summary>
+    public static ModelBuilder AddEntityHistory(this ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Log>(log =>
+        {
+            log.ToTable("EntityHistoryLogs");
+            log.Property(l => l.Id).ValueGeneratedNever();
+            // Together with an ID, 400 is the most that fits in an index of SQL Server.
+            log.Property(l => l.EntityType).HasMaxLength(400);
+            log.Property(l => l.EntityId).HasMaxLength(450);
+            log.Property(l => l.RootEntityType).HasMaxLength(400);
+            log.Property(l => l.RootEntityId).HasMaxLength(450);
+            log.Property(l => l.ChangeType).HasConversion<string>().HasMaxLength(10);
+            log.Property(l => l.Timestamp).HasConversion(
+                time => time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : time,
+                time => DateTime.SpecifyKind(time, DateTimeKind.Utc));
+
+            log.HasIndex(l => l.Timestamp);
+            log.HasIndex(l => new { l.EntityType, l.EntityId });
+            log.HasIndex(l => new { l.RootEntityType, l.RootEntityId });
+        });
+
+    /// <summary>Gets one page of logs, from new to old.</summary>
+    /// <param name="context">The context whose logs are wanted.</param>
+    /// <param name="latest">Newer logs are left out, so that they don't shift the pages. In UTC.</param>
+    /// <param name="page">The page number, from 1.</param>
+    /// <param name="pageSize">The number of logs on a page.</param>
+    /// <param name="entity">When given: only the logs that have it as entity or as root entity.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public static async Task<LogPage> GetLogsAsync(
+        this DbContext context,
+        DateTime latest,
+        int page,
+        int pageSize,
+        EntityReference? entity = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+
+        var all = context.Set<Log>().AsNoTracking();
+        var wanted = all.Where(l => l.Timestamp <= latest);
+
+        if (entity is var (type, id))
+        {
+            wanted = wanted.Where(l =>
+                (l.EntityType == type && l.EntityId == id) || (l.RootEntityType == type && l.RootEntityId == id));
+        }
+
+        var logs = await wanted
+            .OrderByDescending(l => l.Timestamp).ThenByDescending(l => l.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        return new LogPage(logs, await all.MaxAsync(l => (DateTime?)l.Timestamp, cancellationToken));
+    }
+
+    private sealed class RootServices(IServiceProvider provider)
+    {
+        public IServiceProvider Provider => provider;
+    }
+}
+
+/// <summary>One page of logs.</summary>
+/// <param name="Logs">The logs, from new to old.</param>
+/// <param name="Newest">The date and time of the newest of all logs in UTC, or null when there are none.</param>
+public sealed record LogPage(IReadOnlyList<Log> Logs, DateTime? Newest);
