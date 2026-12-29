@@ -46,15 +46,29 @@ internal static class ChangeWriter
         return change;
     }
 
-    // [old, new] is how JsonDiffPatch writes a changed value.
+    // As JsonDiffPatch writes the difference between two objects that leave out their empty fields, like the snapshots of
+    // a create and a delete do: [old, new] for a changed value, [new] for an added one and [old, 0, 0] for a removed one.
     private static Dictionary<string, object?> Changed(IEnumerable<IProperty> fields, EntityEntry entry)
     {
         var change = new Dictionary<string, object?>();
         foreach (var field in fields)
         {
-            if (!field.GetValueComparer().Equals(entry.OriginalValues[field], entry.CurrentValues[field]))
+            if (field.GetValueComparer().Equals(entry.OriginalValues[field], entry.CurrentValues[field]))
             {
-                change[NameOf(field)] = new[] { Value(field, entry.OriginalValues), Value(field, entry.CurrentValues) };
+                continue;
+            }
+
+            object?[]? difference = (Value(field, entry.OriginalValues), Value(field, entry.CurrentValues)) switch
+            {
+                (null, null) => null,
+                (null, var current) => [current],
+                (var original, null) => [original, 0, 0],
+                var (original, current) => [original, current]
+            };
+
+            if (difference is not null)
+            {
+                change[NameOf(field)] = difference;
             }
         }
 

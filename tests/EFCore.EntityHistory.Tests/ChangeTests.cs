@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Newtonsoft.Json.Linq;
 
 namespace EFCore.EntityHistory.Tests;
 
@@ -71,7 +72,7 @@ public class ChangeTests(Database database) : DatabaseTest(database)
     }
 
     [Fact]
-    public async Task Filling_in_and_emptying_a_field_shows_null_as_the_other_value()
+    public async Task Filling_in_a_field_is_written_as_an_added_value_and_emptying_it_as_a_removed_one()
     {
         var order = new Order();
         await SeedAsync(order);
@@ -80,11 +81,34 @@ public class ChangeTests(Database database) : DatabaseTest(database)
 
         loaded.Comment = "x";
         await work.SaveAsync();
-        AssertJson("""{"Comment":[null,"x"]}""", (await LastLogOfAsync(order.Id)).Change);
+        AssertJson("""{"Comment":["x"]}""", (await LastLogOfAsync(order.Id)).Change);
 
         loaded.Comment = null;
         await work.SaveAsync();
-        AssertJson("""{"Comment":["x",null]}""", (await LastLogOfAsync(order.Id)).Change);
+        AssertJson("""{"Comment":["x",0,0]}""", (await LastLogOfAsync(order.Id)).Change);
+    }
+
+    [Fact]
+    public async Task Filling_in_and_emptying_a_field_can_be_applied_and_undone_by_JsonDiffPatch_Net()
+    {
+        var order = new Order();
+        await using var work = NewWork();
+        await work.AddAsync(order);
+        order.Comment = "x";
+        await work.SaveAsync();
+        order.Comment = null;
+        await work.SaveAsync();
+
+        var logs = await LogsOfAsync(order.Id);
+        var (start, filledIn, emptied) = (JToken.Parse(logs[0].Change), JToken.Parse(logs[1].Change), JToken.Parse(logs[2].Change));
+        var tool = new JsonDiffPatchDotNet.JsonDiffPatch();
+
+        var afterFirst = tool.Patch(start.DeepClone(), filledIn);
+        var afterSecond = tool.Patch(afterFirst.DeepClone(), emptied);
+        Assert.True(JToken.DeepEquals(start, afterSecond), afterSecond.ToString(Newtonsoft.Json.Formatting.None));
+
+        var undone = tool.Unpatch(afterFirst.DeepClone(), filledIn);
+        Assert.True(JToken.DeepEquals(start, undone), undone.ToString(Newtonsoft.Json.Formatting.None));
     }
 
     [Theory, InlineData(true), InlineData(false)]
@@ -265,11 +289,11 @@ public class ChangeTests(Database database) : DatabaseTest(database)
 
         loaded.BillingAddress = new Address { City = "Bruges", Street = "secret" };
         await work.SaveAsync();
-        AssertJson("""{"BillingAddress.City":[null,"Bruges"]}""", (await LastLogOfAsync(order.Id)).Change);
+        AssertJson("""{"BillingAddress.City":["Bruges"]}""", (await LastLogOfAsync(order.Id)).Change);
 
         loaded.BillingAddress = null;
         await work.SaveAsync();
-        AssertJson("""{"BillingAddress.City":["Bruges",null]}""", (await LastLogOfAsync(order.Id)).Change);
+        AssertJson("""{"BillingAddress.City":["Bruges",0,0]}""", (await LastLogOfAsync(order.Id)).Change);
     }
 
     [Fact]
