@@ -49,4 +49,8 @@ jobs:
         id: login
         with:
           user: ${{ secrets.NUGET_USER }}
-      - run: dotnet nuget push packages/*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.login.outputs.NUGET_API_KEY }}
+      # The abstractions first, because the other package depends on them. A package that is already there is skipped,
+      # so that a run that pushed only one of the two can be done again.
+      - run: |
+          dotnet nuget push packages/EFCore.EntityHistory.Abstractions.*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --skip-duplicate
+          dotnet nuget push packages/*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --skip-duplicate
