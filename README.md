@@ -352,10 +352,15 @@ This is the format of [JsonDiffPatch](https://github.com/benjamine/jsondiffpatch
 
 Version 0.1.0 wrote `[null, new]` and `[old, null]` for the last two rows. Logs made with it keep that form.
 
-For other questions, query the logs yourself:
+For other questions, query the logs yourself. `ForEntity` and `NewestFirst` are the filter and the order of `GetLogsAsync`, to combine with your own:
 
 ```csharp
-var byAnn = await context.Set<Log>().AsNoTracking().Where(log => log.Actor == "Ann").ToListAsync();
+// What Ann did to one order and its lines, from new to old
+var byAnn = await context.Set<Log>().AsNoTracking()
+    .ForEntity(EntityReference.To<Order>(orderId))
+    .Where(log => log.Actor == "Ann")
+    .NewestFirst()
+    .ToListAsync();
 ```
 
 ## Delete logs

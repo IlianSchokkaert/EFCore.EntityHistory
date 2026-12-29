@@ -240,6 +240,39 @@ public class LogTests(Database database) : DatabaseTest(database)
     }
 
     [Fact]
+    public async Task The_filter_and_the_order_of_GetLogsAsync_combine_with_filters_of_the_application()
+    {
+        var order = new Order { Lines = [new OrderLine()] };
+        var other = new Order();
+        await SaveAsAsync("Ann", async db => await db.AddRangeAsync(order, other));
+        await SaveAsAsync("Bob", async db => (await db.Orders.SingleAsync(o => o.Id == order.Id)).Comment = "by Bob");
+        await SaveAsAsync("Ann", async db => (await db.Set<OrderLine>().SingleAsync(l => l.OrderId == order.Id)).Quantity = 5);
+
+        await using var work = NewWork();
+        var logs = await work.Db.Set<Log>().AsNoTracking()
+            .ForEntity(EntityReference.To<Order>(order.Id))
+            .Where(l => l.Actor == "Ann")
+            .NewestFirst()
+            .ToListAsync();
+
+        Assert.Equal(3, logs.Count); // the order and its line, and the change to the line
+        Assert.All(logs, log => Assert.Equal("Ann", log.Actor));
+        Assert.Equal((ChangeType.Update, order.Lines[0].Id.ToString()), (logs[0].ChangeType, logs[0].EntityId));
+        Assert.Equal(logs.OrderByDescending(l => l.Timestamp).ThenByDescending(l => l.Id), logs);
+
+        var page = await work.Db.GetLogsAsync(DateTime.UtcNow, 1, 10, EntityReference.To<Order>(order.Id));
+        Assert.Equal(logs.Select(l => l.Id), page.Logs.Where(l => l.Actor == "Ann").Select(l => l.Id));
+
+        async Task SaveAsAsync(string actor, Func<ShopContext, Task> change)
+        {
+            await using var scope = NewWork();
+            scope.Unit.Actor = actor;
+            await change(scope.Db);
+            await scope.SaveAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_retry_after_a_cancelled_save_logs_the_change_once()
     {
         var card = new GiftCard();
