@@ -289,7 +289,17 @@ A `Log` has:
 | `Create`, `Delete` | The filled-in fields | `{"Comment":"Call first","Total":12.5}` |
 | `Update` | The changed fields, each with its old and new value | `{"Comment":["Call first","Ring the bell"]}` |
 
-An update is in the format of [JsonDiffPatch](https://github.com/benjamine/jsondiffpatch), so its tools can show or undo it. Values are written as the database keeps them. A field of a complex property is named like `Address.City`.
+**An empty field is never written,** not as `null` either. A create or delete leaves it out, and an update shows it like this:
+
+| What happened to the field | In the update | Example |
+|---|---|---|
+| It had a value and got another | `[old, new]` | `{"Comment":["Call first","Ring the bell"]}` |
+| It was empty and got a value | `[new]` | `{"Comment":["Call first"]}` |
+| It had a value and was emptied | `[old, 0, 0]` | `{"Comment":["Call first",0,0]}` |
+
+This is the format of [JsonDiffPatch](https://github.com/benjamine/jsondiffpatch), so its tools can show or undo an update. Start from the JSON of the create, and apply the updates in order. Values are written as the database keeps them. A field of a complex property is named like `Address.City`.
+
+Version 0.1.0 wrote `[null, new]` and `[old, null]` for the last two rows. Logs made with it keep that form.
 
 For other questions, query the logs yourself:
 

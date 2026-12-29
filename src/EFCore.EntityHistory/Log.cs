@@ -39,7 +39,8 @@ public class Log
 
     /// <summary>
     /// JSON. For a create or delete: each filled-in field with its value. For an update: each changed field with its old
-    /// and new value, in the format of JsonDiffPatch.
+    /// and new value, in the format of JsonDiffPatch. An empty field is left out: a field that gets its first value is
+    /// written as <c>[new]</c>, and one that is emptied as <c>[old, 0, 0]</c>.
     /// </summary>
     public string Change { get; internal init; } = null!;
 
