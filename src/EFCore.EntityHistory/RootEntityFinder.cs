@@ -92,8 +92,10 @@ internal sealed class RootEntityFinder(DbContext context, List<EntityEntry> entr
     private async Task<object?> LoadAsync<TEntity>(IProperty key, object id, bool async, CancellationToken cancellationToken)
         where TEntity : class
     {
+        // Equals and not ==: on two objects, == compares references, which only a relational provider turns into a
+        // comparison of values.
         var query = context.Set<TEntity>().AsNoTracking().IgnoreQueryFilters().IgnoreAutoIncludes()
-            .Where(e => EF.Property<object>(e, key.Name) == id);
+            .Where(e => Equals(EF.Property<object>(e, key.Name), id));
 
         return async ? await query.SingleOrDefaultAsync(cancellationToken) : query.SingleOrDefault();
     }
