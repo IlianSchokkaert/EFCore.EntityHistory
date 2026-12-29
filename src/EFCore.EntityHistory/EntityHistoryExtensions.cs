@@ -71,7 +71,19 @@ public static class EntityHistoryExtensions
 
     /// <summary>Adds the log table to the model. Call it in <c>OnModelCreating</c>, then make a migration.</summary>
     public static ModelBuilder AddEntityHistory(this ModelBuilder modelBuilder) =>
-        modelBuilder.Entity<Log>(log =>
+        modelBuilder.AddEntityHistory(EntityTypeNames.WithNamespace);
+
+    /// <summary>Adds the log table to the model. Call it in <c>OnModelCreating</c>, then make a migration.</summary>
+    /// <param name="modelBuilder">The model of the context.</param>
+    /// <param name="typeNames">How the table keeps the names of entity classes.</param>
+    public static ModelBuilder AddEntityHistory(this ModelBuilder modelBuilder, EntityTypeNames typeNames)
+    {
+        if (!Enum.IsDefined(typeNames))
+        {
+            throw new ArgumentOutOfRangeException(nameof(typeNames), typeNames, null);
+        }
+
+        return modelBuilder.Entity<Log>(log =>
         {
             log.ToTable("EntityHistoryLogs");
             log.Property(l => l.Id).ValueGeneratedNever();
@@ -88,7 +100,16 @@ public static class EntityHistoryExtensions
             log.HasIndex(l => l.Timestamp);
             log.HasIndex(l => new { l.EntityType, l.EntityId });
             log.HasIndex(l => new { l.RootEntityType, l.RootEntityId });
+
+            // As a conversion, so that it also applies to every query: a filter on the full name of a class, like the
+            // one of an EntityReference, finds the short name in the table.
+            if (typeNames == EntityTypeNames.WithoutNamespace)
+            {
+                log.Property(l => l.EntityType).HasConversion(name => EntityReference.WithoutNamespace(name), name => name);
+                log.Property(l => l.RootEntityType).HasConversion(name => EntityReference.WithoutNamespace(name), name => name);
+            }
         });
+    }
 
     /// <summary>Gets one page of logs, from new to old.</summary>
     /// <param name="context">The context whose logs are wanted.</param>
@@ -129,6 +150,19 @@ public static class EntityHistoryExtensions
     {
         public IServiceProvider Provider => provider;
     }
+}
+
+/// <summary>How the log table keeps the names of entity classes.</summary>
+public enum EntityTypeNames
+{
+    /// <summary>With the namespace, like <c>Shop.Sales.Order</c>. Two classes with the same name stay apart.</summary>
+    WithNamespace,
+
+    /// <summary>
+    /// Without the namespace, like <c>Order</c>. Moving a class to another namespace then keeps its history together, and
+    /// two classes with the same name share one.
+    /// </summary>
+    WithoutNamespace
 }
 
 /// <summary>One page of logs.</summary>
