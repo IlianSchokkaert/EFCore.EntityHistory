@@ -11,6 +11,7 @@ Records every change to the entities your application wants logged: who changed 
 
 - [Quick start](#quick-start)
 - [Add it to your application](#add-it-to-your-application)
+- [Use your own table](#use-your-own-table)
 - [Choose what is logged](#choose-what-is-logged)
 - [Say who makes the changes](#say-who-makes-the-changes)
 - [Read the logs](#read-the-logs)
@@ -155,6 +156,39 @@ dotnet add package EFCore.EntityHistory
    ```
 
 Every file that uses the library needs `using EFCore.EntityHistory;`.
+
+## Use your own table
+
+`AddEntityHistory()` maps the logs to a new table `EntityHistoryLogs`. What you configure for `Log` after that call wins, so you can map the logs onto a table that you already have:
+
+```csharp
+modelBuilder.AddEntityHistory();
+modelBuilder.Entity<Log>(log =>
+{
+    log.ToTable("AuditTrail");
+    log.Property(l => l.EntityId).HasColumnName("Key").HasConversion<Guid>();
+    log.Property(l => l.RootEntityId).HasColumnName("RootKey").HasConversion<Guid>();
+    log.Property(l => l.ChangeType).HasColumnName("Action").HasConversion<int>();
+    log.Property(l => l.Timestamp).HasColumnName("At");
+});
+```
+
+You can change the name of the table and of every column, and the type of a column with a conversion. Reading with `GetLogsAsync` and with `EntityReference` keeps working. Two things to check:
+
+- **IDs as `uniqueidentifier`:** `HasConversion<Guid>()` fits when every ID is a GUID. The ID of a root can be something else, when a `[Parent]` points to a class without `IEntity`.
+- **The change type as a number:** `Create` is 1, `Update` is 2 and `Delete` is 3.
+
+### Type names without namespace
+
+The table keeps the name of a class with its namespace, like `Shop.Sales.Order`. To keep `Order`:
+
+```csharp
+modelBuilder.AddEntityHistory(EntityTypeNames.WithoutNamespace);
+```
+
+`EntityReference.To<Order>(id)` and your own filters on `EntityType` and `RootEntityType` still find the logs, because the name is shortened on its way to the database. A log that you read has the short name. To compare it in code, use `EntityReference.WithoutNamespace(name)`.
+
+Choose this before the first log is written: logs that are already in the table keep the name they have. Two classes with the same name in different namespaces then share one history.
 
 ## Choose what is logged
 
@@ -391,6 +425,7 @@ Only `entity` is needed. The rest gets a value that a real log could have: a cre
 - **`AddDbContextPool` doesn't work.** Contexts in a pool share their options, so they can't have the unit of work of their own scope. Getting such a context gives an error, because otherwise all scopes would share one actor. Use `AddDbContext`.
 - **`AddDbContextFactory` has to be scoped:** `AddDbContextFactory<ShopContext>(options => ..., ServiceLifetime.Scoped)`.
 - **`SaveChanges` returns a higher number,** because the logs count too.
+- **`Timestamp` is read with the kind UTC,** so JSON gets a `Z` at the end: `2026-07-01T12:00:00Z`. Did your application read the table before, without the `Z`? Take the conversion off after `AddEntityHistory()` to keep what it sends the same: `modelBuilder.Entity<Log>().Property(l => l.Timestamp).HasConversion((ValueConverter?)null);`. Give `GetLogsAsync` its `latest` in UTC then, because a local time is no longer converted.
 - **Renaming or moving a class** doesn't change its older logs: they keep the old name. Read those with `new EntityReference("Shop.Old.Order", id.ToString())`.
 
 ## Questions and problems

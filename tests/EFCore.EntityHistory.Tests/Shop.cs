@@ -104,8 +104,16 @@ public class ShopContext(DbContextOptions<ShopContext> options) : DbContext(opti
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        AddShop(modelBuilder);
+        modelBuilder.AddEntityHistory();
+    }
+
+    /// <summary>The shop without the logs, for contexts that map the logs in their own way onto the same database.</summary>
+    public static void AddShop(ModelBuilder modelBuilder)
+    {
         modelBuilder.Entity<Order>(order =>
         {
+            order.ToTable("Orders"); // as the DbSet of ShopContext names it
             order.Property(o => o.Total).HasPrecision(18, 2);
             order.Property(o => o.Status).HasConversion<string>();
             order.Property(o => o.CreatedAt).HasDefaultValueSql("GETUTCDATE()");
@@ -123,6 +131,5 @@ public class ShopContext(DbContextOptions<ShopContext> options) : DbContext(opti
         modelBuilder.Entity<SetItem>();
         modelBuilder.Entity<ItemPhoto>().HasOne<ShopItem>().WithMany().HasForeignKey(p => p.ShopItemId);
         modelBuilder.Entity<DatabaseMade>().Property(d => d.Id).HasDefaultValueSql("NEWID()");
-        modelBuilder.AddEntityHistory();
     }
 }
