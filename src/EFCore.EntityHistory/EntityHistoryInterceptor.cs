@@ -98,7 +98,7 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
         var actor = unitOfWork.Actor; // asked once for the whole save
         var logs = new List<Log>();
 
-        foreach (var entry in entries.Where(IsLogged))
+        foreach (var entry in entries.Where(e => IsLogged(e) && !unitOfWork.IsPaused(e.Entity)))
         {
             var entity = RootEntityFinder.ReferenceTo(entry);
             var (changeType, change) = ChangeWriter.Write(entry);

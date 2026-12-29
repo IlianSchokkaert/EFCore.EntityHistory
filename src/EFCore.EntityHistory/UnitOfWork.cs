@@ -9,6 +9,7 @@ public sealed class UnitOfWork
     private readonly Func<string?>? _findActor;
     private string? _actor;
     private bool _actorIsSet;
+    private readonly List<ClassPause> _classPauses = [];
 
     /// <summary>Makes a unit of work whose actor is <c>Anonymous</c> until it is set.</summary>
     public UnitOfWork() { }
@@ -40,18 +41,39 @@ public sealed class UnitOfWork
     /// </summary>
     public EntityReference? Subject { get; set; }
 
-    /// <summary>Whether saves are made without logging them.</summary>
+    /// <summary>Whether saves are made without logging them. A pause for one class doesn't count.</summary>
     public bool LoggingPaused { get; private set; }
 
-    /// <summary>Why the logging is paused. Not kept in the database.</summary>
+    /// <summary>Why the logging of everything is paused. Not kept in the database.</summary>
     public string? PauseReason { get; private set; }
 
-    /// <summary>Pauses the logging until the result is disposed.</summary>
+    /// <summary>Pauses the logging of everything until the result is disposed.</summary>
     public IDisposable PauseLogging(string reason)
     {
         var pause = new Pause(this, LoggingPaused, PauseReason);
         (LoggingPaused, PauseReason) = (true, reason);
         return pause;
+    }
+
+    /// <summary>
+    /// Pauses the logging of one class, and of the classes derived from it, until the result is disposed. Other changes
+    /// in the same save are logged as always.
+    /// </summary>
+    /// <typeparam name="TEntity">The class whose changes aren't logged. A base class or an interface works too.</typeparam>
+    /// <param name="reason">Why, for who reads the code. Not kept.</param>
+    public IDisposable PauseLogging<TEntity>(string reason) where TEntity : class
+    {
+        var pause = new ClassPause(this, typeof(TEntity), reason);
+        _classPauses.Add(pause);
+        return pause;
+    }
+
+    /// <summary>Whether the changes to this entity aren't logged now, by a pause of everything or of its class.</summary>
+    internal bool IsPaused(object entity) => LoggingPaused || _classPauses.Exists(pause => pause.Class.IsInstanceOfType(entity));
+
+    private sealed record ClassPause(UnitOfWork UnitOfWork, Type Class, string Reason) : IDisposable
+    {
+        public void Dispose() => UnitOfWork._classPauses.RemoveAll(pause => ReferenceEquals(pause, this));
     }
 
     private sealed class Pause(UnitOfWork unitOfWork, bool wasPaused, string? previousReason) : IDisposable
