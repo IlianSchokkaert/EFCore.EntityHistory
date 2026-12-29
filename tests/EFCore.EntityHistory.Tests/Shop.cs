@@ -52,6 +52,12 @@ public class GiftCard : IEntity
     public bool IsDeleted { get; set; }
 }
 
+public class CartItem : IEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public int Quantity { get; set; }
+}
+
 [NotLogged]
 public class Session : IEntity
 {
@@ -124,6 +130,7 @@ public class ShopContext(DbContextOptions<ShopContext> options) : DbContext(opti
         });
         modelBuilder.Entity<LineNote>().HasOne<OrderLine>().WithMany().HasForeignKey(n => n.OrderLineId);
         modelBuilder.Entity<GiftCard>().Property(g => g.Balance).HasPrecision(18, 2);
+        modelBuilder.Entity<CartItem>();
         modelBuilder.Entity<Session>();
         modelBuilder.Entity<City>();
         modelBuilder.Entity<Category>().HasOne<Category>().WithMany().HasForeignKey(c => c.ParentId);

@@ -304,6 +304,17 @@ using (unitOfWork.PauseLogging("Large import"))
 }
 ```
 
+That pauses the whole save. To leave out one class and log the rest of the same save, name the class:
+
+```csharp
+using (unitOfWork.PauseLogging<CartItem>("A cart is no history"))
+{
+    await context.SaveChangesAsync(); // removes cart items and changes the order: only the order is logged
+}
+```
+
+It also holds for classes derived from the one you name. Does a class never need logs? Then give it `[NotLogged]` instead.
+
 ## Read the logs
 
 ```csharp

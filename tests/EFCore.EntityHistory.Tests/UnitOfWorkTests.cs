@@ -131,6 +131,70 @@ public class UnitOfWorkTests(Database database) : DatabaseTest(database)
         Assert.Single(await LogsOfAsync(after.Id));
     }
 
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_pause_for_one_class_leaves_the_rest_of_the_save_logged(bool async)
+    {
+        var order = new Order();
+        var item = new CartItem();
+        await SeedAsync(order, item);
+        await using var work = NewWork();
+        work.Db.Remove(await work.Db.Set<CartItem>().SingleAsync(i => i.Id == item.Id));
+        (await work.Db.Orders.SingleAsync(o => o.Id == order.Id)).Comment = "paid";
+
+        using (work.Unit.PauseLogging<CartItem>("a cart is no history"))
+        {
+            Assert.False(work.Unit.LoggingPaused); // that is the pause of everything
+            await work.SaveAsync(async);
+        }
+
+        Assert.False(await work.Db.Set<CartItem>().AnyAsync(i => i.Id == item.Id));
+        Assert.Equal(ChangeType.Create, Assert.Single(await LogsOfAsync(item.Id)).ChangeType);
+        Assert.Equal([ChangeType.Create, ChangeType.Update], (await LogsOfAsync(order.Id)).Select(l => l.ChangeType));
+    }
+
+    [Fact]
+    public async Task After_a_pause_for_one_class_that_class_is_logged_again()
+    {
+        CartItem during = new(), after = new(), nested = new();
+        await SeedAsync(during, after, nested);
+        await using var work = NewWork();
+        var items = await work.Db.Set<CartItem>().Where(i => new[] { during.Id, after.Id, nested.Id }.Contains(i.Id)).ToListAsync();
+
+        using (work.Unit.PauseLogging<CartItem>("outer"))
+        {
+            using (work.Unit.PauseLogging<CartItem>("inner"))
+            {
+                work.Db.Remove(items.Single(i => i.Id == during.Id));
+                await work.SaveAsync();
+            }
+
+            work.Db.Remove(items.Single(i => i.Id == nested.Id)); // the outer pause still holds
+            await work.SaveAsync();
+        }
+
+        work.Db.Remove(items.Single(i => i.Id == after.Id));
+        await work.SaveAsync();
+
+        Assert.Single(await LogsOfAsync(during.Id));
+        Assert.Single(await LogsOfAsync(nested.Id));
+        Assert.Equal(ChangeType.Delete, (await LastLogOfAsync(after.Id)).ChangeType);
+    }
+
+    [Fact]
+    public async Task A_pause_for_a_class_holds_for_the_classes_derived_from_it()
+    {
+        var item = new SetItem();
+        var card = new GiftCard();
+        await using var work = NewWork();
+        using (work.Unit.PauseLogging<ShopItem>("import"))
+        {
+            await work.AddAsync(item, card);
+        }
+
+        Assert.Empty(await LogsOfAsync(item.Id));
+        Assert.Single(await LogsOfAsync(card.Id));
+    }
+
     [Fact]
     public void A_reference_with_an_empty_GUID_is_refused()
     {
