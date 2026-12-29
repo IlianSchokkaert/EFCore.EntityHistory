@@ -204,7 +204,17 @@ Each scope has one `UnitOfWork`, which says more about the changes made in it. I
 
 ### The actor
 
-The actor is `Anonymous` until you set it. To do that for every web request, add a middleware in `Program.cs`, after `app.UseAuthentication()` and `app.UseAuthorization()` if you have those lines:
+The actor is `Anonymous` until you say who it is. In a web application, say it once, where you register the library:
+
+```csharp
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddEntityHistory<ShopContext>(options =>
+    options.Actor = services => services.GetRequiredService<IHttpContextAccessor>().HttpContext?.User.Identity?.Name);
+```
+
+The library asks for the actor at each save, from the services of the scope that saves. So it gets the user as the endpoint sees it, wherever that user was signed in. When there is none, the actor stays `Anonymous`.
+
+An actor that you set yourself wins: `unitOfWork.Actor = "Ann";`. That is also the other way to do it for every web request, with a middleware in `Program.cs`, after `app.UseAuthentication()` and `app.UseAuthorization()` if you have those lines:
 
 ```csharp
 app.Use((http, next) =>

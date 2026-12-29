@@ -18,7 +18,7 @@ public class WebTests(Database database) : DatabaseTest(database)
     [Fact]
     public async Task The_middleware_of_the_README_names_a_user_of_a_scheme_that_is_not_the_default()
     {
-        await using var app = await StartAsync(app =>
+        await using var app = await StartAsync(services => services.AddEntityHistory<ShopContext>(), app =>
         {
             app.UseAuthentication();
             app.UseAuthorization();
@@ -42,16 +42,40 @@ public class WebTests(Database database) : DatabaseTest(database)
         Assert.Equal("Ann", (await LastLogOfAsync(card)).Actor);
     }
 
+    [Fact]
+    public async Task The_registration_of_the_README_names_a_user_of_a_scheme_that_is_not_the_default()
+    {
+        await using var app = await StartAsync(
+            services =>
+            {
+                // Copied from the README.
+                services.AddHttpContextAccessor();
+                services.AddEntityHistory<ShopContext>(options =>
+                    options.Actor = services => services.GetRequiredService<IHttpContextAccessor>().HttpContext?.User.Identity?.Name);
+                // End of the copy.
+            },
+            app =>
+            {
+                app.UseAuthentication();
+                app.UseAuthorization();
+            });
+
+        var card = Guid.NewGuid();
+        await SaveCardAsync(app, card, user: "Ann");
+
+        Assert.Equal("Ann", (await LastLogOfAsync(card)).Actor);
+    }
+
     /// <summary>
     /// An application with two ways to sign in. The endpoint only takes the second one, which isn't the default, so the
     /// user is known when the request is authorized and not earlier.
     /// </summary>
-    private async Task<WebApplication> StartAsync(Action<WebApplication> useMiddleware)
+    private async Task<WebApplication> StartAsync(Action<IServiceCollection> addEntityHistory, Action<WebApplication> useMiddleware)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddDbContext<ShopContext>(o => o.UseSqlServer(Database.ConnectionString));
-        builder.Services.AddEntityHistory<ShopContext>();
+        addEntityHistory(builder.Services);
         builder.Services.AddAuthentication("First")
             .AddScheme<AuthenticationSchemeOptions, HeaderHandler>("First", null)
             .AddScheme<AuthenticationSchemeOptions, HeaderHandler>("Second", null);

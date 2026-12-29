@@ -8,10 +8,29 @@ namespace EFCore.EntityHistory;
 public static class EntityHistoryExtensions
 {
     /// <summary>Logs the saves of <typeparamref name="TContext"/>. Call it after <c>AddDbContext</c>.</summary>
-    public static IServiceCollection AddEntityHistory<TContext>(this IServiceCollection services) where TContext : DbContext
+    public static IServiceCollection AddEntityHistory<TContext>(this IServiceCollection services) where TContext : DbContext =>
+        services.AddEntityHistory<TContext>(_ => { });
+
+    /// <summary>Logs the saves of <typeparamref name="TContext"/>. Call it after <c>AddDbContext</c>.</summary>
+    /// <param name="services">The services of the application.</param>
+    /// <param name="configure">Sets the options. They are shared by all contexts that are registered.</param>
+    public static IServiceCollection AddEntityHistory<TContext>(
+        this IServiceCollection services, Action<EntityHistoryOptions> configure) where TContext : DbContext
     {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        // One instance, also when several contexts are registered, so that a later call adds to what an earlier one set.
+        var registered = services.FirstOrDefault(s => s.ServiceType == typeof(EntityHistoryOptions))?.ImplementationInstance;
+        if (registered is not EntityHistoryOptions history)
+        {
+            history = new EntityHistoryOptions();
+            services.AddSingleton(history);
+        }
+
+        configure(history);
+
         services.TryAddSingleton<RootServices>();
-        services.TryAddScoped(_ => new UnitOfWork());
+        services.TryAddScoped(provider => new UnitOfWork(() => history.Actor?.Invoke(provider)));
 
         return services.ConfigureDbContext<TContext>((provider, options) =>
         {

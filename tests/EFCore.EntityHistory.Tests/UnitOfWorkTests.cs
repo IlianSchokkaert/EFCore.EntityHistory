@@ -29,6 +29,68 @@ public class UnitOfWorkTests(Database database) : DatabaseTest(database)
     }
 
     [Fact]
+    public async Task The_actor_can_come_from_the_registration()
+    {
+        await using var services = ServicesWithActor(_ => "Ann");
+        await using var scope = services.CreateAsyncScope();
+        var card = new GiftCard();
+        var context = scope.ServiceProvider.GetRequiredService<ShopContext>();
+        context.Add(card);
+        await context.SaveChangesAsync();
+
+        Assert.Equal("Ann", (await LastLogOfAsync(card.Id)).Actor);
+    }
+
+    [Fact]
+    public async Task An_actor_that_is_set_wins_from_the_one_of_the_registration()
+    {
+        await using var services = ServicesWithActor(_ => "Ann");
+        await using var scope = services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<UnitOfWork>().Actor = "Bob";
+        var card = new GiftCard();
+        var context = scope.ServiceProvider.GetRequiredService<ShopContext>();
+        context.Add(card);
+        await context.SaveChangesAsync();
+
+        Assert.Equal("Bob", (await LastLogOfAsync(card.Id)).Actor);
+    }
+
+    [Fact]
+    public async Task The_actor_of_the_registration_is_asked_at_each_save_from_the_services_of_the_scope()
+    {
+        await using var services = ServicesWithActor(scope => scope.GetRequiredService<CurrentUser>().Name);
+        await using var scope = services.CreateAsyncScope();
+        var user = scope.ServiceProvider.GetRequiredService<CurrentUser>();
+        var context = scope.ServiceProvider.GetRequiredService<ShopContext>();
+        GiftCard first = new(), second = new(), third = new();
+
+        context.Add(first);
+        await context.SaveChangesAsync(); // nobody yet
+        user.Name = "Ann";
+        context.Add(second);
+        await context.SaveChangesAsync();
+        user.Name = "Bob";
+        context.Add(third);
+        context.SaveChanges();
+
+        Assert.Equal("Anonymous", (await LastLogOfAsync(first.Id)).Actor);
+        Assert.Equal("Ann", (await LastLogOfAsync(second.Id)).Actor);
+        Assert.Equal("Bob", (await LastLogOfAsync(third.Id)).Actor);
+    }
+
+    private sealed class CurrentUser
+    {
+        public string? Name { get; set; }
+    }
+
+    private ServiceProvider ServicesWithActor(Func<IServiceProvider, string?> actor) =>
+        new ServiceCollection()
+            .AddScoped<CurrentUser>()
+            .AddDbContext<ShopContext>(o => o.UseSqlServer(Database.ConnectionString))
+            .AddEntityHistory<ShopContext>(options => options.Actor = actor)
+            .BuildServiceProvider(validateScopes: true);
+
+    [Fact]
     public async Task All_saves_of_a_scope_share_a_unit_of_work_and_scopes_do_not()
     {
         GiftCard first = new(), second = new(), other = new();
