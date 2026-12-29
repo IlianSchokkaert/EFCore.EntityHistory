@@ -59,6 +59,7 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
         }
 
         var roots = new RootEntityFinder(context, entries, unitOfWork.Subject);
+        var actor = unitOfWork.Actor; // asked once for the whole save
         var logs = new List<Log>();
 
         foreach (var entry in entries.Where(IsLogged))
@@ -82,7 +83,7 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
                 ChangeType = changeType,
                 Change = change,
                 Timestamp = DateTime.UtcNow,
-                Actor = unitOfWork.Actor,
+                Actor = actor,
                 UnitOfWorkId = unitOfWork.Id,
                 MadeBySave = true
             });

@@ -6,11 +6,33 @@ namespace EFCore.EntityHistory;
 /// </summary>
 public sealed class UnitOfWork
 {
+    private readonly Func<string?>? _findActor;
+    private string? _actor;
+    private bool _actorIsSet;
+
+    /// <summary>Makes a unit of work whose actor is <c>Anonymous</c> until it is set.</summary>
+    public UnitOfWork() { }
+
+    /// <summary>Makes a unit of work that asks for its actor each time it is needed, until one is set.</summary>
+    /// <param name="actor">Gives the actor of the moment, or null when there is none.</param>
+    public UnitOfWork(Func<string?> actor)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        _findActor = actor;
+    }
+
     /// <summary>The ID that all logs of this unit of work share.</summary>
     public Guid Id { get; } = Guid.NewGuid();
 
-    /// <summary>Who makes the changes.</summary>
-    public string Actor { get; set; } = "Anonymous";
+    /// <summary>
+    /// Who makes the changes. Until it is set, it is what the application gave at registration, see
+    /// <see cref="EntityHistoryOptions.Actor"/>, or else <c>Anonymous</c>.
+    /// </summary>
+    public string Actor
+    {
+        get => _actorIsSet ? _actor! : _findActor?.Invoke() ?? "Anonymous";
+        set => (_actor, _actorIsSet) = (value, true);
+    }
 
     /// <summary>
     /// What the work is about, like the order that is paid with a gift card. It becomes the root entity of changed
