@@ -13,6 +13,8 @@
     <PackageTags>efcore;audit;history;changelog;sqlserver</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/IlianSchokkaert/EFCore.EntityHistory</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/IlianSchokkaert/EFCore.EntityHistory.git</RepositoryUrl>
   </PropertyGroup>
 
   <ItemGroup>
