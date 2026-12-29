@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/EFCore.EntityHistory/EFCore.EntityHistory.csproj" />
+    <ProjectReference Include="../EFCore.EntityHistory.Tests.Domain/EFCore.EntityHistory.Tests.Domain.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
 

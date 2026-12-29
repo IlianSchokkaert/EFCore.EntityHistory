@@ -1,8 +1,10 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/EFCore.EntityHistory.Abstractions/EFCore.EntityHistory.Abstractions.csproj" />
     <Project Path="src/EFCore.EntityHistory/EFCore.EntityHistory.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/EFCore.EntityHistory.Tests.Domain/EFCore.EntityHistory.Tests.Domain.csproj" />
     <Project Path="tests/EFCore.EntityHistory.Tests/EFCore.EntityHistory.Tests.csproj" />
   </Folder>
 </Solution>

@@ -186,6 +186,8 @@ public class Session : IEntity
 | `[DeletionMark]` | a `bool` | Logs a change from `false` to `true` as a delete, for entities that stay in the database. |
 | `[Parent]` | the foreign key to the parent | Makes changes part of the history of the parent. |
 
+**Entity classes in a project without Entity Framework:** add the package `EFCore.EntityHistory.Abstractions` there. It has `IEntity` and the three attributes, in the same namespace, and no dependencies. `EFCore.EntityHistory` brings it along, so a project with that package needs nothing extra.
+
 **About `[Parent]`:** Entity Framework has to know the relation, and the key has to point to the primary key of the parent. A list or a reference between the classes is enough, like `Lines` in the quick start. Without one, configure it in `OnModelCreating`:
 
 ```csharp
