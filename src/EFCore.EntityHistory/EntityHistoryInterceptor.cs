@@ -32,16 +32,22 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
 
         var entries = tracker.Entries().ToList();
 
-        foreach (var entry in entries.Where(e => e.Entity is Log))
+        foreach (var entry in entries)
         {
+            if (entry.Entity is not Log log)
+            {
+                continue;
+            }
+
             switch (entry.State)
             {
                 case EntityState.Modified or EntityState.Deleted:
                     throw new InvalidOperationException("A log can't be changed or removed by a save.");
 
                 // Left by a save that failed. Dropped here and not when it fails, because Entity Framework doesn't tell
-                // an interceptor about every failure (not about a DbUpdateConcurrencyException, for one).
-                case EntityState.Added:
+                // an interceptor about every failure (not about a DbUpdateConcurrencyException, for one). A new log that
+                // the application added itself, made with TestLog, is left alone and saved.
+                case EntityState.Added when log.MadeBySave:
                     entry.State = EntityState.Detached;
                     break;
             }
@@ -77,7 +83,8 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
                 Change = change,
                 Timestamp = DateTime.UtcNow,
                 Actor = unitOfWork.Actor,
-                UnitOfWorkId = unitOfWork.Id
+                UnitOfWorkId = unitOfWork.Id,
+                MadeBySave = true
             });
         }
 

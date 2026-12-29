@@ -13,7 +13,10 @@ public enum ChangeType
     Delete = 3
 }
 
-/// <summary>The record of one change to one entity. Only the library makes them.</summary>
+/// <summary>
+/// The record of one change to one entity. Only the library makes them: a save does, and
+/// <see cref="Testing.TestLog"/> for a test.
+/// </summary>
 public class Log
 {
     /// <summary>For Entity Framework. Not sealed and not internal, because lazy-loading proxies derive from every entity class.</summary>
@@ -52,4 +55,10 @@ public class Log
 
     /// <summary>The unit of work the change was made in.</summary>
     public Guid UnitOfWorkId { get; internal init; }
+
+    /// <summary>
+    /// Whether a save made this log for its own changes. When that save doesn't keep it, the log is dropped and made
+    /// again. Not a public property, so it is no column.
+    /// </summary>
+    internal bool MadeBySave { get; init; }
 }
