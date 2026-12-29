@@ -8,15 +8,28 @@ on:
 
 jobs:
   test:
-    # The tests need SQL Server LocalDB, which the Windows runners have.
-    runs-on: windows-2022
+    # The tests need a real SQL Server. It lives only for this run, so its password is no secret.
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Only-for-this-run-1
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Only-for-this-run-1 -Q 'select 1'"
+          --health-interval 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: sqllocaldb start MSSQLLocalDB
       - run: dotnet test EFCore.EntityHistory.slnx -c Release
+        env:
+          ENTITYHISTORY_TEST_SERVER: Server=localhost;User Id=sa;Password=Only-for-this-run-1;TrustServerCertificate=true
 
   publish:
     # A tag like v0.1.0 publishes version 0.1.0 to nuget.org.

@@ -11,8 +11,10 @@ namespace EFCore.EntityHistory.Tests;
 /// <summary>A real SQL Server database, made for one test run.</summary>
 public sealed class Database : IAsyncLifetime
 {
+    /// <summary>LocalDB, or the server that the environment variable <c>ENTITYHISTORY_TEST_SERVER</c> names.</summary>
     public string ConnectionString { get; } =
-        $@"Server=(localdb)\MSSQLLocalDB;Database=EntityHistoryTests_{Guid.NewGuid():N};Integrated Security=true";
+        (Environment.GetEnvironmentVariable("ENTITYHISTORY_TEST_SERVER") ?? @"Server=(localdb)\MSSQLLocalDB;Integrated Security=true")
+        + $";Database=EntityHistoryTests_{Guid.NewGuid():N}";
 
     public CommandCounter Commands { get; } = new();
 
