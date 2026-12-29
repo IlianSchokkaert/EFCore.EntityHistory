@@ -19,6 +19,7 @@ Records every change to the entities your application wants logged: who changed 
 - [Test your own code](#test-your-own-code)
 - [What isn't logged](#what-isnt-logged)
 - [Good to know](#good-to-know)
+- [Release notes](#release-notes)
 
 ## Quick start
 
@@ -446,6 +447,10 @@ Only `entity` is needed. The rest gets a value that a real log could have: a cre
 - **A save that fails or is cancelled leaves no logs in the context.** They are made again when you save again. One case is different: an interceptor of your own that runs after the library and throws in `SavingChanges`. Entity Framework tells nobody about that, so the logs of that save stay in the change tracker as new entities until the next save of that context, which drops them and makes them again. They are never written twice. It doesn't happen with interceptors that run before the library, which is the order of [Add it to your application](#add-it-to-your-application).
 - **`Timestamp` is read with the kind UTC,** so JSON gets a `Z` at the end: `2026-07-01T12:00:00Z`. Did your application read the table before, without the `Z`? Take the conversion off after `AddEntityHistory()` to keep what it sends the same: `modelBuilder.Entity<Log>().Property(l => l.Timestamp).HasConversion((ValueConverter?)null);`. Give `GetLogsAsync` its `latest` in UTC then, because a local time is no longer converted.
 - **Renaming or moving a class** doesn't change its older logs: they keep the old name. Read those with `new EntityReference("Shop.Old.Order", id.ToString())`.
+
+## Release notes
+
+What changed in each version, and what to check before you upgrade, is in [CHANGELOG.md](https://github.com/IlianSchokkaert/EFCore.EntityHistory/blob/main/CHANGELOG.md).
 
 ## Questions and problems
 
