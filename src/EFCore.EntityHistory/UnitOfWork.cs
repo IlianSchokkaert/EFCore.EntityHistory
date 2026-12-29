@@ -1,10 +1,11 @@
 namespace EFCore.EntityHistory;
 
-/// <summary>One piece of work of the application, like a web request or a background job. Lives as long as its scope.</summary>
+/// <summary>
+/// One piece of work of the application, like a web request or a background job. Lives as long as its scope. The services
+/// make one per scope. Make one yourself only for a context that you make yourself, like in a test.
+/// </summary>
 public sealed class UnitOfWork
 {
-    internal UnitOfWork() { }
-
     /// <summary>The ID that all logs of this unit of work share.</summary>
     public Guid Id { get; } = Guid.NewGuid();
 

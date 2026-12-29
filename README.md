@@ -15,6 +15,7 @@ Records every change to the entities your application wants logged: who changed 
 - [Say who makes the changes](#say-who-makes-the-changes)
 - [Read the logs](#read-the-logs)
 - [Delete logs](#delete-logs)
+- [Test your own code](#test-your-own-code)
 - [What isn't logged](#what-isnt-logged)
 - [Good to know](#good-to-know)
 
@@ -316,6 +317,51 @@ var limit = DateTime.UtcNow.AddYears(-2);
 await context.Set<Log>().Where(log => log.Timestamp < limit).ExecuteDeleteAsync();
 ```
 
+## Test your own code
+
+Everything in this section works without the services of your application, and with the in-memory provider of Entity Framework (`Microsoft.EntityFrameworkCore.InMemory`).
+
+### A context that logs
+
+Make a unit of work, and name it in the options of the context:
+
+```csharp
+var unitOfWork = new UnitOfWork { Actor = "Ann" };
+var options = new DbContextOptionsBuilder<ShopContext>()
+    .UseInMemoryDatabase(Guid.NewGuid().ToString())
+    .UseEntityHistory(unitOfWork)
+    .Options;
+
+await using var context = new ShopContext(options);
+context.Add(new Order { Comment = "Call first" });
+await context.SaveChangesAsync();
+
+var log = await context.Set<Log>().SingleAsync();
+Assert.Equal("Ann", log.Actor);
+```
+
+Give the unit of work to the code you test where it asks for one. `Assert` is from xUnit; use what your test framework has.
+
+In the application itself, keep `AddEntityHistory<ShopContext>()`. It gives every scope its own unit of work, which `UseEntityHistory` leaves to you.
+
+### Logs to read
+
+To test a page or a query that reads logs, make the logs you need with `TestLog`, and save them like entities:
+
+```csharp
+using EFCore.EntityHistory.Testing;
+
+var order = EntityReference.To<Order>(orderId);
+var noon = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+context.AddRange(
+    TestLog.Create(order, timestamp: noon, actor: "Ann"),
+    TestLog.Create(order, ChangeType.Update, """{"Comment":["Call first"]}""", noon.AddHours(1), "Bob"));
+await context.SaveChangesAsync();
+```
+
+Only `entity` is needed. The rest gets a value that a real log could have: a create with the change `{}`, made now by `Anonymous`, with the entity as its own root. This works on a context that logs and on one that doesn't.
+
 ## What isn't logged
 
 - **Bulk updates and plain SQL:** `ExecuteUpdate`, `ExecuteDelete`, `ExecuteSql` and anything else that changes the database without a save.
@@ -324,7 +370,7 @@ await context.Set<Log>().Where(log => log.Timestamp < limit).ExecuteDeleteAsync(
 - **Lists,** like the bytes of a file.
 - **Owned types,** because they are entities without `IEntity`. Use a complex property instead.
 - **Values that the database makes during the save,** like a default, an identity or a computed column.
-- **Contexts you make with `new`** instead of getting them from the services.
+- **Contexts you make with `new`** instead of getting them from the services, unless you give their options `UseEntityHistory`. See [Test your own code](#test-your-own-code).
 
 ## Good to know
 

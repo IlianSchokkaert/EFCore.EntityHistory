@@ -24,8 +24,30 @@ public static class EntityHistoryExtensions
                     + "AddDbContextFactory and ServiceLifetime.Scoped, not with AddDbContextPool, and resolve it in a scope.");
             }
 
-            options.AddInterceptors(new EntityHistoryInterceptor(provider.GetRequiredService<UnitOfWork>()));
+            options.UseEntityHistory(provider.GetRequiredService<UnitOfWork>());
         });
+    }
+
+    /// <summary>
+    /// Logs the saves of a context that isn't made by the services, like one in a test. With <c>AddDbContext</c>, call
+    /// <see cref="AddEntityHistory{TContext}(IServiceCollection)"/> instead, which gives every scope its own unit of work.
+    /// </summary>
+    /// <param name="options">The options of the context.</param>
+    /// <param name="unitOfWork">Says who makes the changes. Give contexts that work together the same one.</param>
+    public static DbContextOptionsBuilder UseEntityHistory(this DbContextOptionsBuilder options, UnitOfWork unitOfWork)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(unitOfWork);
+
+        return options.AddInterceptors(new EntityHistoryInterceptor(unitOfWork));
+    }
+
+    /// <inheritdoc cref="UseEntityHistory(DbContextOptionsBuilder, UnitOfWork)"/>
+    public static DbContextOptionsBuilder<TContext> UseEntityHistory<TContext>(
+        this DbContextOptionsBuilder<TContext> options, UnitOfWork unitOfWork) where TContext : DbContext
+    {
+        ((DbContextOptionsBuilder)options).UseEntityHistory(unitOfWork);
+        return options;
     }
 
     /// <summary>Adds the log table to the model. Call it in <c>OnModelCreating</c>, then make a migration.</summary>
