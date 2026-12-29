@@ -245,10 +245,54 @@ public class RootEntityTests(Database database) : DatabaseTest(database)
         Assert.Contains("Loose.SomethingId", error.Message);
     }
 
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_parent_field_that_is_no_foreign_key_is_refused_at_the_save_of_any_entity(bool async)
+    {
+        await using var services = new ServiceCollection()
+            .AddDbContext<LooseContext>(o => o.UseSqlServer(Database.ConnectionString))
+            .AddEntityHistory<LooseContext>()
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<LooseContext>();
+        context.Add(new GiftCard()); // nothing wrong with this one
+
+        var first = await Assert.ThrowsAsync<InvalidOperationException>(() => SaveAsync());
+        Assert.Contains("Loose.SomethingId", first.Message);
+
+        // Not only the first time.
+        var second = await Assert.ThrowsAsync<InvalidOperationException>(() => SaveAsync());
+        Assert.Equal(first.Message, second.Message);
+
+        async Task SaveAsync() => _ = async ? await context.SaveChangesAsync() : context.SaveChanges();
+    }
+
+    [Fact]
+    public async Task All_parent_fields_that_are_no_foreign_key_are_named_in_one_message()
+    {
+        await using var services = new ServiceCollection()
+            .AddDbContext<LooseContext>(o => o.UseSqlServer(Database.ConnectionString))
+            .AddEntityHistory<LooseContext>()
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<LooseContext>();
+        context.Add(new GiftCard());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        Assert.Contains("Loose.SomethingId", error.Message);
+        Assert.Contains("Looser.OtherId", error.Message);
+        Assert.DoesNotContain("Category", error.Message); // that one has its foreign key
+    }
+
     private sealed class Loose : IEntity
     {
         public Guid Id { get; set; } = Guid.NewGuid();
         [Parent] public Guid SomethingId { get; set; }
+    }
+
+    private sealed class Looser : IEntity
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        [Parent] public Guid OtherId { get; set; }
     }
 
     private sealed class LooseContext(DbContextOptions<LooseContext> options) : DbContext(options)
@@ -256,6 +300,9 @@ public class RootEntityTests(Database database) : DatabaseTest(database)
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<Loose>();
+            modelBuilder.Entity<Looser>();
+            modelBuilder.Entity<GiftCard>().Property(g => g.Balance).HasPrecision(18, 2);
+            modelBuilder.Entity<Category>().HasOne<Category>().WithMany().HasForeignKey(c => c.ParentId);
             modelBuilder.AddEntityHistory();
         }
     }

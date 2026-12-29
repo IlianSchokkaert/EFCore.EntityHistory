@@ -58,6 +58,8 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
             return;
         }
 
+        RootEntityFinder.Check(context.Model);
+
         var roots = new RootEntityFinder(context, entries, unitOfWork.Subject);
         var actor = unitOfWork.Actor; // asked once for the whole save
         var logs = new List<Log>();
