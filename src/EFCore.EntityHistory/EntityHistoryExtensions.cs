@@ -132,18 +132,44 @@ public static class EntityHistoryExtensions
         var all = context.Set<Log>().AsNoTracking();
         var wanted = all.Where(l => l.Timestamp <= latest);
 
-        if (entity is var (type, id))
+        if (entity is not null)
         {
-            wanted = wanted.Where(l =>
-                (l.EntityType == type && l.EntityId == id) || (l.RootEntityType == type && l.RootEntityId == id));
+            wanted = wanted.ForEntity(entity);
         }
 
         var logs = await wanted
-            .OrderByDescending(l => l.Timestamp).ThenByDescending(l => l.Id)
+            .NewestFirst()
             .Skip((page - 1) * pageSize).Take(pageSize)
             .ToListAsync(cancellationToken);
 
         return new LogPage(logs, await all.MaxAsync(l => (DateTime?)l.Timestamp, cancellationToken));
+    }
+
+    /// <summary>
+    /// Keeps the history of one entity: the logs that have it as entity or as root entity. For a query of your own on
+    /// <c>context.Set&lt;Log&gt;()</c>; <see cref="GetLogsAsync"/> uses it too.
+    /// </summary>
+    /// <param name="logs">The logs to filter.</param>
+    /// <param name="entity">The entity whose history is wanted.</param>
+    public static IQueryable<Log> ForEntity(this IQueryable<Log> logs, EntityReference entity)
+    {
+        ArgumentNullException.ThrowIfNull(logs);
+        ArgumentNullException.ThrowIfNull(entity);
+
+        var (type, id) = entity;
+        return logs.Where(l => (l.EntityType == type && l.EntityId == id) || (l.RootEntityType == type && l.RootEntityId == id));
+    }
+
+    /// <summary>
+    /// Puts logs in the order of <see cref="GetLogsAsync"/>: from new to old. Logs of the same moment are always in the
+    /// same order, so pages made with <c>Skip</c> and <c>Take</c> don't overlap.
+    /// </summary>
+    /// <param name="logs">The logs to order.</param>
+    public static IOrderedQueryable<Log> NewestFirst(this IQueryable<Log> logs)
+    {
+        ArgumentNullException.ThrowIfNull(logs);
+
+        return logs.OrderByDescending(l => l.Timestamp).ThenByDescending(l => l.Id);
     }
 
     private sealed class RootServices(IServiceProvider provider)
