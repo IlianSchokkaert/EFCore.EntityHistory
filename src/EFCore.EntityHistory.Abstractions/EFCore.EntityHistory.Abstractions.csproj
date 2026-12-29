@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>EFCore.EntityHistory.Abstractions</PackageId>
+    <Description>The interface and the attributes that mark the entities EFCore.EntityHistory logs. Without dependencies, for a project that holds entity classes and doesn't use Entity Framework Core.</Description>
+    <PackageTags>efcore;audit;history;changelog</PackageTags>
+    <RootNamespace>EFCore.EntityHistory</RootNamespace>
+  </PropertyGroup>
+
+</Project>

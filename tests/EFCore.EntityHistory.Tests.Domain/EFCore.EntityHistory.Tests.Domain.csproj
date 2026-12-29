@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Stands for a project of an application that holds entity classes and doesn't use Entity Framework Core. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/EFCore.EntityHistory.Abstractions/EFCore.EntityHistory.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>
