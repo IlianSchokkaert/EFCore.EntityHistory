@@ -7,12 +7,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>Ilian Schokkaert</Authors>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/IlianSchokkaert/EFCore.EntityHistory</PackageProjectUrl>
     <RepositoryUrl>https://github.com/IlianSchokkaert/EFCore.EntityHistory.git</RepositoryUrl>
+    <PackageReleaseNotes>https://github.com/IlianSchokkaert/EFCore.EntityHistory/blob/main/CHANGELOG.md</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
