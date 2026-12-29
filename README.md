@@ -204,7 +204,7 @@ Each scope has one `UnitOfWork`, which says more about the changes made in it. I
 
 ### The actor
 
-The actor is `Anonymous` until you set it. To do that for every web request, add a middleware in `Program.cs`, after `app.UseAuthentication()` if you have that line:
+The actor is `Anonymous` until you set it. To do that for every web request, add a middleware in `Program.cs`, after `app.UseAuthentication()` and `app.UseAuthorization()` if you have those lines:
 
 ```csharp
 app.Use((http, next) =>
@@ -217,6 +217,8 @@ app.Use((http, next) =>
     return next(http);
 });
 ```
+
+Don't put it between those two lines. An endpoint can ask for another way to sign in than the default one, and then the user is only known after `app.UseAuthorization()`.
 
 A background job makes its own scope, and gets both services from it:
 
