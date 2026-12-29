@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -11,11 +12,33 @@ internal sealed class RootEntityFinder(DbContext context, List<EntityEntry> entr
     private static readonly MethodInfo LoadMethod =
         typeof(RootEntityFinder).GetMethod(nameof(LoadAsync), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
+    // What is wrong with the parent fields of a model, found once. Empty when nothing is.
+    private static readonly ConditionalWeakTable<IModel, string> Problems = [];
+
     private readonly Dictionary<(IEntityType, object), Node> _loaded = [];
     private Dictionary<(IEntityType, object), EntityEntry>? _tracked;
 
     /// <summary>An entity on the way up, with the value of its parent field.</summary>
     private sealed record Node(EntityReference Reference, IEntityType Type, object? ParentId);
+
+    /// <summary>
+    /// Refuses a model with a parent field that can't be followed, whichever entity is saved. Otherwise the mistake
+    /// would only show when an entity of that one class is saved, which can be long after the first save.
+    /// </summary>
+    public static void Check(IModel model)
+    {
+        var problems = Problems.GetValue(model, static model => string.Join(
+            Environment.NewLine,
+            from type in model.GetEntityTypes()
+            from field in type.GetDeclaredProperties()
+            where ChangeWriter.Has<ParentAttribute>(field) && FindParentType(field) is null
+            select NoForeignKey(field)));
+
+        if (problems.Length > 0)
+        {
+            throw new InvalidOperationException(problems);
+        }
+    }
 
     public static EntityReference ReferenceTo(EntityEntry entry)
     {
@@ -143,10 +166,14 @@ internal sealed class RootEntityFinder(DbContext context, List<EntityEntry> entr
         type.GetProperties().FirstOrDefault(p => ChangeWriter.Has<ParentAttribute>(p));
 
     private static IEntityType ParentType(IProperty field) =>
+        FindParentType(field) ?? throw new InvalidOperationException(NoForeignKey(field));
+
+    private static IEntityType? FindParentType(IProperty field) =>
         field.GetContainingForeignKeys()
-            .FirstOrDefault(k => k.Properties.Count == 1 && k.PrincipalKey.IsPrimaryKey())?.PrincipalEntityType
-        ?? throw new InvalidOperationException(
-            $"[Parent] on {field.DeclaringType.ShortName()}.{field.Name} needs a foreign key to the primary key of the parent.");
+            .FirstOrDefault(k => k.Properties.Count == 1 && k.PrincipalKey.IsPrimaryKey())?.PrincipalEntityType;
+
+    private static string NoForeignKey(IProperty field) =>
+        $"[Parent] on {field.DeclaringType.ShortName()}.{field.Name} needs a foreign key to the primary key of the parent.";
 
     private static EntityReference ReferenceTo(IEntityType type, IProperty key, object id) =>
         new(EntityReference.NameOf(type.ClrType), EntityReference.ToText(AsKept(key, id)!));

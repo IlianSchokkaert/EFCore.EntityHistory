@@ -228,6 +228,8 @@ public class Session : IEntity
 modelBuilder.Entity<OrderLine>().HasOne<Order>().WithMany().HasForeignKey(line => line.OrderId);
 ```
 
+A `[Parent]` without such a relation is a mistake in the model, so every logged save is refused until it is fixed, also a save of other entities. The message names each class and property that needs one.
+
 Parents are followed to the top: a note on an order line is part of the history of the order.
 
 **About `Id`:** set it yourself, or leave it to Entity Framework, which fills it in at `context.Add`. An ID that the database makes, like with `NEWID()`, isn't known in time, so such a save is refused. The same goes for a new parent with such an ID, like an `int` that counts up: save the parent first.
