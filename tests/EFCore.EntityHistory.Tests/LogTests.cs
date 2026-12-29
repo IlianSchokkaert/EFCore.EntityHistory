@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -71,6 +72,7 @@ public class LogTests(Database database) : DatabaseTest(database)
 
         loaded.Comment = "first try";
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => work.SaveAsync(async));
+        Assert.Empty(work.Db.ChangeTracker.Entries<Log>());
         Assert.Single(await LogsOfAsync(order.Id));
 
         var entry = work.Db.Entry(loaded);
@@ -91,6 +93,7 @@ public class LogTests(Database database) : DatabaseTest(database)
         await using var work = NewWork();
         work.Db.AddRange(orphan, card);
         await Assert.ThrowsAsync<DbUpdateException>(() => work.SaveAsync(async));
+        Assert.Empty(work.Db.ChangeTracker.Entries<Log>());
         Assert.Empty(await LogsOfAsync(card.Id));
 
         work.Db.Entry(orphan).State = EntityState.Detached;
@@ -98,6 +101,51 @@ public class LogTests(Database database) : DatabaseTest(database)
 
         Assert.Empty(await LogsOfAsync(orphan.Id));
         Assert.Single(await LogsOfAsync(card.Id));
+    }
+
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_save_stopped_by_a_later_interceptor_leaves_its_logs_until_the_next_save(bool async)
+    {
+        var stops = new StopsTheSave();
+        await using var services = new ServiceCollection()
+            .AddDbContext<ShopContext>(o => o.UseSqlServer(Database.ConnectionString))
+            .AddEntityHistory<ShopContext>()
+            .ConfigureDbContext<ShopContext>(o => o.AddInterceptors(stops)) // after the one of the library
+            .BuildServiceProvider(validateScopes: true);
+        await using var scope = services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<ShopContext>();
+        var card = new GiftCard();
+        context.Add(card);
+
+        await Assert.ThrowsAsync<StopsTheSave.Stopped>(SaveAsync);
+
+        // On purpose: Entity Framework tells nobody that an interceptor stopped a save, so the library can't take its
+        // logs away at that moment. The README says so under "Good to know".
+        var left = Assert.Single(context.ChangeTracker.Entries<Log>());
+        Assert.Equal(EntityState.Added, left.State);
+
+        stops.Stops = false;
+        await SaveAsync();
+
+        Assert.Equal(EntityState.Detached, left.State);
+        Assert.Equal(EntityState.Unchanged, Assert.Single(context.ChangeTracker.Entries<Log>()).State);
+        Assert.Single(await LogsOfAsync(card.Id));
+
+        async Task SaveAsync() => _ = async ? await context.SaveChangesAsync() : context.SaveChanges();
+    }
+
+    private sealed class StopsTheSave : SaveChangesInterceptor
+    {
+        public sealed class Stopped : Exception;
+
+        public bool Stops { get; set; } = true;
+
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) =>
+            Stops ? throw new Stopped() : result;
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            Stops ? throw new Stopped() : new(result);
     }
 
     [Fact]
@@ -198,6 +246,7 @@ public class LogTests(Database database) : DatabaseTest(database)
         await using var work = NewWork();
         work.Db.Add(card);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => work.Db.SaveChangesAsync(new CancellationToken(canceled: true)));
+        Assert.Empty(work.Db.ChangeTracker.Entries<Log>());
         Assert.Empty(await LogsOfAsync(card.Id));
 
         await work.SaveAsync();
