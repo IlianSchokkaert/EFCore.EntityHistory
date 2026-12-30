@@ -52,6 +52,48 @@ public class MappingTests(Database database) : DatabaseTest(database)
     }
 
     [Fact]
+    public async Task Rows_of_an_existing_table_without_actor_and_root_are_read_and_new_rows_get_them()
+    {
+        await using var services = new ServiceCollection()
+            .AddDbContext<OlderRowsContext>(o => o.UseSqlServer(Database.ConnectionString))
+            .AddEntityHistory<OlderRowsContext>()
+            .BuildServiceProvider(validateScopes: true);
+        await using var scope = services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<OlderRowsContext>();
+        var old = Guid.NewGuid();
+        await context.Database.ExecuteSqlAsync(
+            $"""
+            IF OBJECT_ID('OlderTrail') IS NULL
+                CREATE TABLE OlderTrail (
+                    Id uniqueidentifier NOT NULL PRIMARY KEY,
+                    EntityType nvarchar(400) NOT NULL,
+                    EntityId nvarchar(450) NOT NULL,
+                    RootKind nvarchar(400) NULL,
+                    RootKey uniqueidentifier NULL,
+                    ChangeType nvarchar(10) NOT NULL,
+                    Change nvarchar(max) NOT NULL,
+                    [Timestamp] datetime2 NOT NULL,
+                    [By] nvarchar(100) NULL,
+                    UnitOfWorkId uniqueidentifier NOT NULL);
+            INSERT OlderTrail (Id, EntityType, EntityId, RootKind, RootKey, ChangeType, Change, [Timestamp], [By], UnitOfWorkId)
+            VALUES (NEWID(), 'Shop.Old', {old.ToString()}, NULL, NULL, 'Create', '{"{}"}', '2020-01-01', NULL, NEWID())
+            """);
+
+        var page = await context.GetLogsAsync(DateTime.UtcNow, 1, 10, new EntityReference("Shop.Old", old.ToString()));
+        var older = Assert.Single(page.Logs);
+        Assert.Equal((null, null, null), (older.Actor, older.RootEntityType, older.RootEntityId));
+
+        var card = new GiftCard();
+        context.Add(card);
+        await context.SaveChangesAsync();
+
+        var row = await context.Database
+            .SqlQuery<string?>($"SELECT [By] + '/' + RootKind + '/' + CAST(RootKey AS nvarchar(36)) AS Value FROM OlderTrail WHERE EntityId = {card.Id.ToString()}")
+            .SingleAsync();
+        Assert.Equal($"Anonymous/{typeof(GiftCard).FullName}/{card.Id}", row, ignoreCase: true);
+    }
+
+    [Fact]
     public async Task Type_names_can_be_kept_without_their_namespace()
     {
         await using var services = new ServiceCollection()
@@ -123,6 +165,22 @@ public class MappingTests(Database database) : DatabaseTest(database)
         {
             ShopContext.AddShop(modelBuilder);
             modelBuilder.AddEntityHistory(EntityTypeNames.WithoutNamespace);
+        }
+    }
+
+    private sealed class OlderRowsContext(DbContextOptions<OlderRowsContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            ShopContext.AddShop(modelBuilder);
+            modelBuilder.AddEntityHistory();
+            modelBuilder.Entity<Log>(log =>
+            {
+                log.ToTable("OlderTrail");
+                log.Property(l => l.RootEntityType).HasColumnName("RootKind").IsRequired(false);
+                log.Property(l => l.RootEntityId).HasColumnName("RootKey").HasConversion<Guid>().IsRequired(false);
+                log.Property(l => l.Actor).HasColumnName("By").IsRequired(false);
+            });
         }
     }
 

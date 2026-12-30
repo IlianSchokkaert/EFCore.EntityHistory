@@ -179,6 +179,21 @@ You can change the name of the table and of every column, and the type of a colu
 - **IDs as `uniqueidentifier`:** `HasConversion<Guid>()` fits when every ID is a GUID. The ID of a root can be something else, when a `[Parent]` points to a class without `IEntity`.
 - **The change type as a number:** `Create` is 1, `Update` is 2 and `Delete` is 3.
 
+### Rows from before the library
+
+Does your table have rows without an actor or without a root? Then those columns are `NULL` there, and reading such a row fails with a `SqlNullValueException`, because `Log` expects a value. Say that the three properties can be empty:
+
+```csharp
+modelBuilder.Entity<Log>(log =>
+{
+    log.Property(l => l.Actor).IsRequired(false);
+    log.Property(l => l.RootEntityType).IsRequired(false);
+    log.Property(l => l.RootEntityId).IsRequired(false);
+});
+```
+
+`Actor`, `RootEntityType` and `RootEntityId` are then `null` for those rows, although their type is `string`, so check for it where you read them. A save always fills in all three. Such a row is only found by its entity, and not by a root.
+
 ### Type names without namespace
 
 The table keeps the name of a class with its namespace, like `Shop.Sales.Order`. To keep `Order`:
@@ -229,7 +244,7 @@ public class Session : IEntity
 modelBuilder.Entity<OrderLine>().HasOne<Order>().WithMany().HasForeignKey(line => line.OrderId);
 ```
 
-A `[Parent]` without such a relation is a mistake in the model, so every logged save is refused until it is fixed, also a save of other entities. The message names each class and property that needs one.
+A `[Parent]` without such a relation is a mistake in the model, so every logged save is refused until it is fixed, also a save of other entities. The message names each class and property that needs one. Only a `[Parent]` that a save can follow is checked: one on a logged class, or on a class above a logged one. On a class that is never logged, like one with `[NotLogged]`, it does nothing and stops nothing.
 
 Parents are followed to the top: a note on an order line is part of the history of the order.
 
@@ -238,6 +253,14 @@ Parents are followed to the top: a note on an order line is part of the history 
 ## Say who makes the changes
 
 Each scope has one `UnitOfWork`, which says more about the changes made in it. In a web application, every request is a scope. Get it like any other service, for example through a constructor.
+
+Code that has only the context, like a repository, asks the context for it:
+
+```csharp
+var unitOfWork = context.GetUnitOfWork();
+```
+
+That gives the unit of work of the scope of the context, or the one you gave to `UseEntityHistory`. A context that isn't logged gives an `InvalidOperationException`.
 
 ### The actor
 
@@ -362,6 +385,8 @@ A `Log` has:
 
 This is the format of [JsonDiffPatch](https://github.com/benjamine/jsondiffpatch), so its tools can show or undo an update. Start from the JSON of the create, and apply the updates in order. Values are written as the database keeps them. A field of a complex property is named like `Address.City`.
 
+**A text is always written in full,** however long it is: one changed word in a text of 20,000 characters makes a log with both texts, so 40,000 characters. The library doesn't write the text patches (`["@@ … @@",0,2]`) that JsonDiffPatch can make for long texts.
+
 Version 0.1.0 wrote `[null, new]` and `[old, null]` for the last two rows. Logs made with it keep that form.
 
 For other questions, query the logs yourself. `ForEntity` and `NewestFirst` are the filter and the order of `GetLogsAsync`, to combine with your own:
@@ -428,6 +453,12 @@ await context.SaveChangesAsync();
 ```
 
 Only `entity` is needed. The rest gets a value that a real log could have: a create with the change `{}`, made now by `Anonymous`, with the entity as its own root. This works on a context that logs and on one that doesn't.
+
+Does your table have [rows from before the library](#rows-from-before-the-library)? Make such a log with `actor: null` and `root: TestLog.NoRoot`:
+
+```csharp
+context.Add(TestLog.Create(order, actor: null, root: TestLog.NoRoot));
+```
 
 ## What isn't logged
 

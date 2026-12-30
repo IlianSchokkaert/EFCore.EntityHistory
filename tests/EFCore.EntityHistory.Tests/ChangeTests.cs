@@ -72,6 +72,21 @@ public class ChangeTests(Database database) : DatabaseTest(database)
     }
 
     [Fact]
+    public async Task A_change_to_a_long_text_is_written_with_the_old_and_the_new_text_in_full()
+    {
+        var words = string.Join(' ', Enumerable.Repeat("brick", 1666)); // 9,995 characters
+        var order = new Order { Comment = "first " + words };
+        await SeedAsync(order);
+        await using var work = NewWork();
+        var loaded = await work.Db.Orders.SingleAsync(o => o.Id == order.Id);
+        loaded.Comment = "other " + words;
+        await work.SaveAsync();
+
+        Assert.True(order.Comment.Length > 10_000);
+        AssertJson($$"""{"Comment":["first {{words}}","other {{words}}"]}""", (await LastLogOfAsync(order.Id)).Change);
+    }
+
+    [Fact]
     public async Task Filling_in_a_field_is_written_as_an_added_value_and_emptying_it_as_a_removed_one()
     {
         var order = new Order();

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -67,6 +68,24 @@ public static class EntityHistoryExtensions
     {
         ((DbContextOptionsBuilder)options).UseEntityHistory(unitOfWork);
         return options;
+    }
+
+    /// <summary>
+    /// Gives the unit of work that the saves of this context are logged with: the one of its scope with
+    /// <c>AddEntityHistory</c>, or the one that was given to <c>UseEntityHistory</c>. For code that has only the context.
+    /// </summary>
+    /// <param name="context">A context whose saves are logged.</param>
+    /// <exception cref="InvalidOperationException">The saves of this context aren't logged.</exception>
+    public static UnitOfWork GetUnitOfWork(this DbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var interceptors = context.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.Interceptors;
+
+        return interceptors?.OfType<EntityHistoryInterceptor>().LastOrDefault()?.UnitOfWork
+            ?? throw new InvalidOperationException(
+                $"The saves of this {context.GetType().Name} aren't logged, so it has no unit of work. Register it with "
+                + $"AddEntityHistory<{context.GetType().Name}>(), or give its options UseEntityHistory(unitOfWork).");
     }
 
     /// <summary>Adds the log table to the model. Call it in <c>OnModelCreating</c>, then make a migration.</summary>

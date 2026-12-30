@@ -91,6 +91,41 @@ public class UnitOfWorkTests(Database database) : DatabaseTest(database)
             .BuildServiceProvider(validateScopes: true);
 
     [Fact]
+    public async Task A_context_made_with_new_gives_the_unit_of_work_of_its_options()
+    {
+        var unitOfWork = new UnitOfWork();
+        var options = new DbContextOptionsBuilder<ShopContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .UseEntityHistory(unitOfWork)
+            .Options;
+        await using var context = new ShopContext(options);
+
+        Assert.Same(unitOfWork, context.GetUnitOfWork());
+    }
+
+    [Fact]
+    public async Task A_context_of_a_scope_gives_the_unit_of_work_of_that_scope()
+    {
+        await using var work = NewWork();
+        await using var other = NewWork();
+
+        Assert.Same(work.Unit, work.Db.GetUnitOfWork());
+        Assert.Same(other.Unit, other.Db.GetUnitOfWork());
+        Assert.NotSame(work.Unit, other.Unit);
+    }
+
+    [Fact]
+    public async Task A_context_that_is_not_logged_has_no_unit_of_work_to_give()
+    {
+        var options = new DbContextOptionsBuilder<ShopContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var context = new ShopContext(options);
+
+        var error = Assert.Throws<InvalidOperationException>(() => context.GetUnitOfWork());
+        Assert.Contains("ShopContext", error.Message);
+        Assert.Contains("AddEntityHistory", error.Message);
+    }
+
+    [Fact]
     public async Task All_saves_of_a_scope_share_a_unit_of_work_and_scopes_do_not()
     {
         GiftCard first = new(), second = new(), other = new();

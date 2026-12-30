@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.3.0
+
+This version comes from the feedback on the first upgrade to 0.2.0. It fixes one bug and adds two things that the application still had to work around. There is nothing to check before you upgrade.
+
+### Fixed
+
+- **A `[Parent]` without a relation on a class that is never logged stopped every logged save.** Version 0.2.0 checked every class of the model, also one with `[NotLogged]` or without `IEntity`. Now only a `[Parent]` that a save can follow is checked: one on a logged class, or on a class above a logged one.
+
+### New
+
+- **The unit of work of a context.** `context.GetUnitOfWork()` gives the unit of work that the saves of that context are logged with, for code that has only the context. It works with `AddEntityHistory` and with `UseEntityHistory(unitOfWork)`. A context that isn't logged gives an `InvalidOperationException`.
+- **Test logs as an older table has them.** `TestLog.Create(entity, actor: null, root: TestLog.NoRoot)` makes a log without an actor and without a root, for a table that allows that.
+
+### In the README
+
+- **Rows from before the library.** A table of your own can have rows without an actor or a root. "Use your own table" now says how to map them, with `IsRequired(false)`. Without it, reading such a row fails.
+- **A text is always written in full** in an update, however long it is. "Read the logs" now says so, and a test keeps it that way.
+
 ## 0.2.0
 
 This version comes from the first application that moved to the package. It fixes two bugs, changes how an update writes an empty field, and adds what that application had to work around.

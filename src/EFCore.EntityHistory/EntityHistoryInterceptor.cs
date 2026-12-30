@@ -12,6 +12,8 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
 
     private EventHandler<SaveChangesFailedEventArgs>? _dropWhenFailed;
 
+    public UnitOfWork UnitOfWork => unitOfWork;
+
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
         // Without async, everything below completes synchronously, so this never blocks.
@@ -142,6 +144,5 @@ internal sealed class EntityHistoryInterceptor(UnitOfWork unitOfWork) : SaveChan
 
     private static bool IsLogged(EntityEntry entry) =>
         entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted
-        && entry.Entity is IEntity
-        && !Attribute.IsDefined(entry.Metadata.ClrType, typeof(NotLoggedAttribute));
+        && RootEntityFinder.IsLogged(entry.Metadata.ClrType);
 }

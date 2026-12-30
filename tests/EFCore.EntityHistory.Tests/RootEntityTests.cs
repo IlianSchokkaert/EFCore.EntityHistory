@@ -283,6 +283,115 @@ public class RootEntityTests(Database database) : DatabaseTest(database)
         Assert.DoesNotContain("Category", error.Message); // that one has its foreign key
     }
 
+    [Fact]
+    public async Task A_parent_field_on_a_class_marked_as_not_logged_stops_no_save_of_another_class()
+    {
+        await using var context = NewUnloggedContext();
+        var card = new GiftCard();
+        context.Add(card);
+        await context.SaveChangesAsync();
+
+        var log = Assert.Single(await context.Set<Log>().ToListAsync());
+        Assert.Equal(card.Id.ToString(), log.EntityId);
+    }
+
+    [Fact]
+    public async Task A_parent_field_on_a_class_marked_as_not_logged_stops_no_save_of_that_class()
+    {
+        await using var context = NewUnloggedContext();
+        context.Add(new UnloggedLoose { SomethingId = Guid.NewGuid() });
+        await context.SaveChangesAsync();
+
+        Assert.Equal(1, await context.Set<UnloggedLoose>().CountAsync());
+        Assert.Empty(await context.Set<Log>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_parent_field_on_a_class_without_IEntity_stops_no_save()
+    {
+        var options = new DbContextOptionsBuilder<PlainContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .UseEntityHistory(new UnitOfWork())
+            .Options;
+        await using var context = new PlainContext(options);
+        var card = new GiftCard();
+        context.AddRange(card, new PlainLoose { SomethingId = Guid.NewGuid() });
+        await context.SaveChangesAsync();
+
+        var log = Assert.Single(await context.Set<Log>().ToListAsync());
+        Assert.Equal(card.Id.ToString(), log.EntityId);
+    }
+
+    [Fact]
+    public async Task A_parent_field_on_a_class_that_is_not_logged_is_still_refused_when_a_logged_class_has_that_class_as_parent()
+    {
+        var options = new DbContextOptionsBuilder<ChainContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .UseEntityHistory(new UnitOfWork())
+            .Options;
+        await using var context = new ChainContext(options);
+        context.Add(new GiftCard());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        Assert.Contains("PlainLoose.SomethingId", error.Message);
+    }
+
+    private static UnloggedContext NewUnloggedContext() => new(
+        new DbContextOptionsBuilder<UnloggedContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .UseEntityHistory(new UnitOfWork())
+            .Options);
+
+    [NotLogged]
+    private sealed class UnloggedLoose : IEntity
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        [Parent] public Guid SomethingId { get; set; }
+    }
+
+    private sealed class PlainLoose
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        [Parent] public Guid SomethingId { get; set; }
+    }
+
+    private sealed class PlainChild : IEntity
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        [Parent] public Guid PlainLooseId { get; set; }
+    }
+
+    private sealed class UnloggedContext(DbContextOptions<UnloggedContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<UnloggedLoose>();
+            modelBuilder.Entity<GiftCard>();
+            modelBuilder.AddEntityHistory();
+        }
+    }
+
+    private sealed class PlainContext(DbContextOptions<PlainContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<PlainLoose>();
+            modelBuilder.Entity<GiftCard>();
+            modelBuilder.AddEntityHistory();
+        }
+    }
+
+    private sealed class ChainContext(DbContextOptions<ChainContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<PlainLoose>();
+            modelBuilder.Entity<PlainChild>().HasOne<PlainLoose>().WithMany().HasForeignKey(c => c.PlainLooseId);
+            modelBuilder.Entity<GiftCard>();
+            modelBuilder.AddEntityHistory();
+        }
+    }
+
     private sealed class Loose : IEntity
     {
         public Guid Id { get; set; } = Guid.NewGuid();

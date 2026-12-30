@@ -31,10 +31,16 @@ public class Log
     /// <summary>The ID of the entity that changed.</summary>
     public string EntityId { get; internal init; } = null!;
 
-    /// <summary>The class name of the entity whose history this log is part of, with the namespace.</summary>
+    /// <summary>
+    /// The class name of the entity whose history this log is part of, with the namespace. A save always fills it in. It
+    /// is only null in a row from before the library, in a table of your own that allows that.
+    /// </summary>
     public string RootEntityType { get; internal init; } = null!;
 
-    /// <summary>The ID of the entity whose history this log is part of.</summary>
+    /// <summary>
+    /// The ID of the entity whose history this log is part of. A save always fills it in. It is only null in a row from
+    /// before the library, in a table of your own that allows that.
+    /// </summary>
     public string RootEntityId { get; internal init; } = null!;
 
     /// <summary>What happened to the entity.</summary>
@@ -50,7 +56,10 @@ public class Log
     /// <summary>The date and time of the change, in UTC.</summary>
     public DateTime Timestamp { get; internal init; }
 
-    /// <summary>Who made the change.</summary>
+    /// <summary>
+    /// Who made the change. A save always fills it in. It is only null in a row from before the library, in a table of
+    /// your own that allows that.
+    /// </summary>
     public string Actor { get; internal init; } = null!;
 
     /// <summary>The unit of work the change was made in.</summary>

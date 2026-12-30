@@ -24,6 +24,46 @@ namespace EFCore.EntityHistory.Tests
         }
 
         [Fact]
+        public async Task A_log_made_for_a_test_can_be_without_actor_and_without_root_as_an_older_table_has_them()
+        {
+            var order = EntityReference.To<Order>(Guid.NewGuid());
+            var options = new DbContextOptionsBuilder<OlderRowsContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+            await using (var context = new OlderRowsContext(options))
+            {
+                context.Add(TestLog.Create(order, actor: null, root: TestLog.NoRoot));
+                await context.SaveChangesAsync();
+            }
+
+            await using var reader = new OlderRowsContext(options);
+            var log = await reader.Set<Log>().SingleAsync();
+            Assert.Equal((order.Type, order.Id, null, null, null), (log.EntityType, log.EntityId, log.Actor, log.RootEntityType, log.RootEntityId));
+            Assert.Empty((await reader.GetLogsAsync(DateTime.UtcNow, 1, 10, new EntityReference("Other", "1"))).Logs);
+        }
+
+        [Fact]
+        public async Task A_log_without_actor_or_root_is_refused_by_a_table_that_does_not_allow_it()
+        {
+            await using var work = NewWork();
+            work.Db.Add(TestLog.Create(EntityReference.To<Order>(Guid.NewGuid()), actor: null, root: TestLog.NoRoot));
+
+            await Assert.ThrowsAsync<DbUpdateException>(() => work.SaveAsync());
+        }
+
+        private sealed class OlderRowsContext(DbContextOptions<OlderRowsContext> options) : DbContext(options)
+        {
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+            {
+                modelBuilder.AddEntityHistory();
+                modelBuilder.Entity<Log>(log =>
+                {
+                    log.Property(l => l.Actor).IsRequired(false);
+                    log.Property(l => l.RootEntityType).IsRequired(false);
+                    log.Property(l => l.RootEntityId).IsRequired(false);
+                });
+            }
+        }
+
+        [Fact]
         public void A_log_made_for_a_test_has_what_the_test_gave_and_is_complete_without_it()
         {
             var line = EntityReference.To<OrderLine>(Guid.NewGuid());

@@ -23,21 +23,49 @@ internal sealed class RootEntityFinder(DbContext context, List<EntityEntry> entr
 
     /// <summary>
     /// Refuses a model with a parent field that can't be followed, whichever entity is saved. Otherwise the mistake
-    /// would only show when an entity of that one class is saved, which can be long after the first save.
+    /// would only show when an entity of that one class is saved, which can be long after the first save. A parent field
+    /// that no save follows, on a class that is never logged and that is no parent of a logged one, is left alone.
     /// </summary>
     public static void Check(IModel model)
     {
         var problems = Problems.GetValue(model, static model => string.Join(
             Environment.NewLine,
-            from type in model.GetEntityTypes()
-            from field in type.GetDeclaredProperties()
-            where ChangeWriter.Has<ParentAttribute>(field) && FindParentType(field) is null
-            select NoForeignKey(field)));
+            Followed(model)
+                .SelectMany(type => type.GetProperties())
+                .Where(field => ChangeWriter.Has<ParentAttribute>(field) && FindParentType(field) is null)
+                .Distinct()
+                .Select(NoForeignKey)));
 
         if (problems.Length > 0)
         {
             throw new InvalidOperationException(problems);
         }
+    }
+
+    /// <summary>Whether changes to entities of this class are logged, when nothing is paused.</summary>
+    public static bool IsLogged(Type type) =>
+        typeof(IEntity).IsAssignableFrom(type) && !Attribute.IsDefined(type, typeof(NotLoggedAttribute));
+
+    // The classes whose parent field a save can follow: the logged ones, and every class on the way up from them. Such a
+    // class above doesn't have to be logged itself.
+    private static HashSet<IEntityType> Followed(IModel model)
+    {
+        var followed = new HashSet<IEntityType>();
+        var next = new Stack<IEntityType>(model.GetEntityTypes().Where(type => IsLogged(type.ClrType)).Reverse());
+
+        while (next.TryPop(out var type))
+        {
+            if (followed.Add(type) && ParentField(type) is { } field && FindParentType(field) is { } parent)
+            {
+                // The parent of an entity can be of a derived class, which can have a parent field of its own.
+                foreach (var possible in parent.GetDerivedTypesInclusive())
+                {
+                    next.Push(possible);
+                }
+            }
+        }
+
+        return followed;
     }
 
     public static EntityReference ReferenceTo(EntityEntry entry)
