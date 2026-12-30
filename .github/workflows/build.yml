@@ -37,7 +37,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # makes the release page
       id-token: write # lets nuget.org check that this run comes from this repository
     steps:
       - uses: actions/checkout@v5
@@ -54,3 +54,19 @@ jobs:
       - run: |
           dotnet nuget push packages/EFCore.EntityHistory.Abstractions.*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --skip-duplicate
           dotnet nuget push packages/*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --skip-duplicate
+      # The release page on GitHub, with the section of this version from CHANGELOG.md and links to the packages. A page
+      # that is already there is left alone, so that this run can be done again.
+      - run: |
+          version=${GITHUB_REF_NAME#v}
+          awk -v heading="## $version" '$0 == heading { found = 1; next } /^## / { found = 0 } found' CHANGELOG.md | sed '1{/^$/d}' > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section '## $version'"; exit 1; }
+          {
+            echo
+            echo "### Packages"
+            echo
+            echo "- [EFCore.EntityHistory $version](https://www.nuget.org/packages/EFCore.EntityHistory/$version)"
+            echo "- [EFCore.EntityHistory.Abstractions $version](https://www.nuget.org/packages/EFCore.EntityHistory.Abstractions/$version)"
+          } >> notes.md
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$version" --verify-tag --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
