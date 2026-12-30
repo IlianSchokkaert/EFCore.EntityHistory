@@ -76,16 +76,24 @@ public static class EntityHistoryExtensions
     /// </summary>
     /// <param name="context">A context whose saves are logged.</param>
     /// <exception cref="InvalidOperationException">The saves of this context aren't logged.</exception>
-    public static UnitOfWork GetUnitOfWork(this DbContext context)
+    public static UnitOfWork GetUnitOfWork(this DbContext context) =>
+        context.FindUnitOfWork()
+            ?? throw new InvalidOperationException(
+                $"The saves of this {context.GetType().Name} aren't logged, so it has no unit of work. Register it with "
+                + $"AddEntityHistory<{context.GetType().Name}>(), or give its options UseEntityHistory(unitOfWork).");
+
+    /// <summary>
+    /// Gives the unit of work like <see cref="GetUnitOfWork"/>, or null when the saves of this context aren't logged. For
+    /// code that also runs on a context without the library, like one in a test.
+    /// </summary>
+    /// <param name="context">A context whose saves may be logged.</param>
+    public static UnitOfWork? FindUnitOfWork(this DbContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         var interceptors = context.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.Interceptors;
 
-        return interceptors?.OfType<EntityHistoryInterceptor>().LastOrDefault()?.UnitOfWork
-            ?? throw new InvalidOperationException(
-                $"The saves of this {context.GetType().Name} aren't logged, so it has no unit of work. Register it with "
-                + $"AddEntityHistory<{context.GetType().Name}>(), or give its options UseEntityHistory(unitOfWork).");
+        return interceptors?.OfType<EntityHistoryInterceptor>().LastOrDefault()?.UnitOfWork;
     }
 
     /// <summary>Adds the log table to the model. Call it in <c>OnModelCreating</c>, then make a migration.</summary>

@@ -262,6 +262,15 @@ var unitOfWork = context.GetUnitOfWork();
 
 That gives the unit of work of the scope of the context, or the one you gave to `UseEntityHistory`. A context that isn't logged gives an `InvalidOperationException`.
 
+Does the code also run on a context that isn't logged, like one in a unit test? Then ask with `FindUnitOfWork()`, which gives `null` there:
+
+```csharp
+using (context.FindUnitOfWork()?.PauseLogging("Large import"))
+{
+    await context.SaveChangesAsync();
+}
+```
+
 ### The actor
 
 The actor is `Anonymous` until you say who it is. In a web application, say it once, where you register the library:

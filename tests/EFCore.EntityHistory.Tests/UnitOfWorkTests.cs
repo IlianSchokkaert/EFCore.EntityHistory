@@ -126,6 +126,31 @@ public class UnitOfWorkTests(Database database) : DatabaseTest(database)
     }
 
     [Fact]
+    public async Task A_context_that_is_not_logged_can_be_asked_for_its_unit_of_work_without_an_error()
+    {
+        var options = new DbContextOptionsBuilder<ShopContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var context = new ShopContext(options);
+
+        Assert.Null(context.FindUnitOfWork());
+        Assert.Throws<InvalidOperationException>(() => context.GetUnitOfWork()); // that one keeps refusing
+    }
+
+    [Fact]
+    public async Task A_logged_context_that_is_asked_without_an_error_gives_its_unit_of_work()
+    {
+        var unitOfWork = new UnitOfWork();
+        var options = new DbContextOptionsBuilder<ShopContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .UseEntityHistory(unitOfWork)
+            .Options;
+        await using var context = new ShopContext(options);
+        await using var work = NewWork();
+
+        Assert.Same(unitOfWork, context.FindUnitOfWork());
+        Assert.Same(work.Unit, work.Db.FindUnitOfWork());
+    }
+
+    [Fact]
     public async Task All_saves_of_a_scope_share_a_unit_of_work_and_scopes_do_not()
     {
         GiftCard first = new(), second = new(), other = new();

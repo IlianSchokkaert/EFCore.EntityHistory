@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.3.1
+
+One addition, from the feedback on 0.3.0. There is nothing to check before you upgrade.
+
+### New
+
+- **The unit of work of a context that may not be logged.** `context.FindUnitOfWork()` gives the unit of work like `GetUnitOfWork()`, or `null` when the saves of that context aren't logged. For code that also runs on a context without the library, like one in a unit test. `GetUnitOfWork()` keeps giving an `InvalidOperationException` there.
+
 ## 0.3.0
 
 This version comes from the feedback on the first upgrade to 0.2.0. It fixes one bug and adds two things that the application still had to work around. There is nothing to check before you upgrade.
